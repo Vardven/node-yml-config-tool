@@ -418,7 +418,10 @@
   // 分组方式与规则来自 Bettbox 托管模式内置脚本（appshubcc/Bettbox，其脚本
   // 源流为 AIsouler/MyClash），规则集来自 appshubcc/bett-rules。
   // 以下按 Bettbox 托管模式的默认开关复刻：默认代理/手动选择、15 个分流
-  // 服务组、AdBlock、双直连组、5 个地区组 + 其他节点、40 条默认规则。
+  // 服务组、AdBlock、双直连组、地区组 + 其他节点、40 条默认规则。
+  // 地区组共 11 个：香港/日本/美国/新加坡/台湾为 Bettbox 默认开启的 5 个，
+  // 韩国取自 Bettbox 地区库（其默认关闭），德国/英国/澳大利亚/瑞士/荷兰
+  // 为按用户要求追加的 5 个（关键词按同一风格编写，图标同为 Qure 国旗）。
   // ---------------------------------------------------------------------------
   var ICON_BASE = 'https://cdn.jsdelivr.net/gh/appshubcc/Qure_Style_SVG@main/icon/svg/';
   // 地区组 filter：关键词取自 Bettbox 脚本的地区定义（其 JS 正则含环视，
@@ -428,14 +431,22 @@
     '日本': '(?i)🇯🇵|日本|东京|大阪|京都|JP|JPN|Japan',
     '美国': '(?i)🇺🇸|美国|纽约|洛杉矶|旧金山|芝加哥|休斯顿|迈阿密|西雅图|波士顿|华盛顿|拉斯维加斯|圣何塞|US|USA|America|United States',
     '新加坡': '(?i)🇸🇬|新加坡|狮城|SG|SGP|Singapore',
-    '台湾': '(?i)🇹🇼|台湾|台北|高雄|TW|TWN|Taiwan'
+    '台湾': '(?i)🇹🇼|台湾|台北|高雄|TW|TWN|Taiwan',
+    '德国': '(?i)🇩🇪|德国|法兰克福|柏林|慕尼黑|汉堡|DE|DEU|Germany',
+    '英国': '(?i)🇬🇧|英国|伦敦|曼彻斯特|GB|GBR|United Kingdom',
+    '韩国': '(?i)🇰🇷|韩国|南韩|首尔|汉城|仁川|春川|釜山|大邱|大田|光州|济州|KR|KOR|ICN|Korea|Seoul',
+    '澳大利亚': '(?i)🇦🇺|澳大利亚|澳洲|悉尼|墨尔本|珀斯|AUS|Australia',
+    '瑞士': '(?i)🇨🇭|瑞士|苏黎世|日内瓦|CHE|Switzerland',
+    '荷兰': '(?i)🇳🇱|荷兰|阿姆斯特丹|鹿特丹|NL|NLD|Netherlands'
   };
   var REGION_ICONS = {
     '香港': 'flag/Hong_Kong.svg', '日本': 'flag/Japan.svg', '美国': 'flag/United_States.svg',
-    '新加坡': 'flag/Singapore.svg', '台湾': 'flag/China_Taiwan.svg'
+    '新加坡': 'flag/Singapore.svg', '台湾': 'flag/China_Taiwan.svg',
+    '德国': 'flag/Germany.svg', '英国': 'flag/United_Kingdom.svg', '韩国': 'flag/South_Korea.svg',
+    '澳大利亚': 'flag/Australia.svg', '瑞士': 'flag/Switzerland.svg', '荷兰': 'flag/Netherlands.svg'
   };
-  var REGION_NAMES = ['香港', '日本', '美国', '新加坡', '台湾'];
-  // 其他节点 = 全部节点排除 5 个地区与两个直连（exclude-filter 的匹配式）
+  var REGION_NAMES = ['香港', '日本', '美国', '新加坡', '台湾', '德国', '英国', '韩国', '澳大利亚', '瑞士', '荷兰'];
+  // 其他节点 = 全部节点排除 11 个地区与两个直连（exclude-filter 的匹配式）
   var OTHER_EXCLUDE = REGION_NAMES.map(function (n) { return REGION_FILTERS[n].replace('(?i)', ''); }).join('|') + '|🇨🇳 直连';
   OTHER_EXCLUDE = '(?i)' + OTHER_EXCLUDE;
   // 与导出 YAML 里的 proxy-groups 一一对应（只收录直接装节点的组）；filter 与模板保持一致
@@ -446,6 +457,12 @@
     { name: '美国', filter: REGION_FILTERS['美国'] },
     { name: '新加坡', filter: REGION_FILTERS['新加坡'] },
     { name: '台湾', filter: REGION_FILTERS['台湾'] },
+    { name: '德国', filter: REGION_FILTERS['德国'] },
+    { name: '英国', filter: REGION_FILTERS['英国'] },
+    { name: '韩国', filter: REGION_FILTERS['韩国'] },
+    { name: '澳大利亚', filter: REGION_FILTERS['澳大利亚'] },
+    { name: '瑞士', filter: REGION_FILTERS['瑞士'] },
+    { name: '荷兰', filter: REGION_FILTERS['荷兰'] },
     { name: '其他节点', filter: null, excludeFilter: OTHER_EXCLUDE }
   ];
   // ------------------------------------------------------------ 分流规则（可自定义）
@@ -817,9 +834,9 @@
     // proxy-groups：Bettbox 托管模式的分组结构（静态等价实现：地区组用
     // include-all + filter 动态收录节点，服务组成员为组名引用）
     out.push('proxy-groups:');
-    var svcBase = ['默认代理', '手动选择', '香港', '日本', '美国', '新加坡', '台湾', '其他节点'];
+    var svcBase = ['默认代理', '手动选择'].concat(REGION_NAMES, ['其他节点']);
     function icon(file) { return ', icon: "' + ICON_BASE + file + '"'; }
-    out.push('  - {name: 默认代理, type: select, proxies: [香港, 日本, 美国, 新加坡, 台湾, 其他节点, 手动选择]' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
+    out.push('  - {name: 默认代理, type: select, proxies: [' + REGION_NAMES.concat(['其他节点', '手动选择']).join(', ') + ']' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
     if (customGroups.length) {
       // 用户自定义分组挂在「手动选择」下面作为下级分组：手动选择先列出
       // 各自定义分组，组内节点只从分组进入、不再平铺在手动选择里
