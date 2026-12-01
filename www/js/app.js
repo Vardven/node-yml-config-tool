@@ -935,13 +935,24 @@
     }
 
     $('check-update-btn').addEventListener('click', function () { checkForUpdates(true); });
+    // 预发布版检查开关：默认关（只查正式版）；勾选后检查更新会连预发布版一起查
+    var preChk = $('check-prerelease');
+    if (preChk) {
+      preChk.checked = !!(state.settings && state.settings.checkPrerelease);
+      preChk.addEventListener('change', function () {
+        if (!state.settings) state.settings = {};
+        state.settings.checkPrerelease = preChk.checked;
+        save();
+      });
+    }
     $('update-now-btn').addEventListener('click', function () { startInAppUpdate(); });
     $('update-later-btn').addEventListener('click', function () { $('update-modal').hidden = true; });
   }
 
   // ---------------------------------------------------------------- 更新检测
-  var APP_VERSION = '1.0.28';
+  var APP_VERSION = '1.0.29';
   var LATEST_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases/latest';
+  var RELEASES_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases?per_page=10';
   var updateReleaseUrl = 'https://github.com/Vardven/node-yml-config-tool/releases/latest';
   var latestRelease = null;
   var updating = false;
@@ -959,18 +970,36 @@
   function checkForUpdates(manual) {
     var out = $('update-check-msg');
     if (manual && out) msg(out, '正在检查更新…', true);
-    fetch(LATEST_API, { headers: { 'Accept': 'application/vnd.github+json' } })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    var includePre = !!(state.settings && state.settings.checkPrerelease);
+    var ghHeaders = { headers: { 'Accept': 'application/vnd.github+json' } };
+    // 默认只查正式版（releases/latest 天然跳过预发布）；开启预发布检查后
+    // 改查发布列表，取版本号最高的一个（正式版与预发布版一起比较）
+    var req = includePre
+      ? fetch(RELEASES_API, ghHeaders)
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (list) {
+          var best = null, bestVer = '';
+          (Array.isArray(list) ? list : []).forEach(function (rel) {
+            if (!rel || rel.draft) return;
+            var v = String(rel.tag_name || '').replace(/^v/i, '');
+            if (v && (!best || isNewerVersion(v, bestVer))) { best = rel; bestVer = v; }
+          });
+          return best;
+        })
+      : fetch(LATEST_API, ghHeaders)
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    req
       .then(function (d) {
-        var latest = String(d.tag_name || '').replace(/^v/i, '');
-        if (latest && isNewerVersion(latest, APP_VERSION)) {
+        var latest = d ? String(d.tag_name || '').replace(/^v/i, '') : '';
+        if (d && latest && isNewerVersion(latest, APP_VERSION)) {
           latestRelease = d;
           updateReleaseUrl = d.html_url || updateReleaseUrl;
-          $('update-title').textContent = t('发现新版本 v{0}', latest);
+          var title = d.prerelease ? t('发现预发布版 v{0}', latest) : t('发现新版本 v{0}', latest);
+          $('update-title').textContent = title;
           $('update-desc').textContent = t('当前版本 v{0}，最新版本 v{1}。点「立即更新」将直接在软件内下载并安装。', APP_VERSION, latest);
           $('update-modal').hidden = false;
           applyI18n($('update-modal'));
-          if (manual && out) msg(out, t('发现新版本 v{0}', latest), true);
+          if (manual && out) msg(out, title, true);
         } else if (manual && out) {
           msg(out, t('已是最新版本（v{0}）', APP_VERSION), true);
         }
