@@ -13,7 +13,8 @@
       "allowToChangeInstallationDirectory": true,
       "artifactName": "node-yml-config-tool-${version}-${arch}-setup.${ext}",
       "createDesktopShortcut": true,
-      "oneClick": false
+      "oneClick": false,
+      "include": "build/installer-details.nsh"
     },
     "portable": {
       "artifactName": "node-yml-config-tool-${version}-${arch}-portable.${ext}"
@@ -65,5 +66,5 @@
     "serve": "npx --yes serve www -p 8080",
     "start": "electron ."
   },
-  "version": "1.0.35"
+  "version": "1.0.36"
 }
