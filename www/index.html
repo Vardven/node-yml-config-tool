@@ -216,8 +216,19 @@
       <label class="check"><input type="checkbox" id="hosts-optimize"> 启用 hosts 优化（修复 Google Play 下载、钉死 DoH 服务器地址）</label>
     </div>
     <div class="card">
+      <h3>地区组设置</h3>
+      <label>地区组类型
+        <select id="region-group-type">
+          <option value="select">手动选择（select）</option>
+          <option value="url-test">自动测速（url-test）</option>
+          <option value="fallback">故障转移（fallback）</option>
+        </select>
+      </label>
+      <p class="hint">作用于 11 个地区组与「其他节点」：手动选择为选哪个用哪个、节点失效不会自动切换；自动测速定时测速、自动用最快的活节点；故障转移按顺序用第一个活节点，失效后自动顺延。</p>
+    </div>
+    <div class="card">
       <h3>检查更新</h3>
-      <p>当前版本：<span id="app-version">v1.0.33</span></p>
+      <p>当前版本：<span id="app-version">v1.0.34</span></p>
       <div class="row">
         <button id="check-update-btn">检查更新</button>
       </div>

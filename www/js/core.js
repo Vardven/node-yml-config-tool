@@ -910,10 +910,15 @@
     });
     out.push('  - {name: AdBlock, type: select, proxies: [REJECT, PASS, 直连, 默认代理]' + icon('common/AdBlock.svg') + ', empty-fallback: REJECT}');
     out.push('  - {name: 直连, type: select, proxies: ["🇨🇳 直连 | IPv4优先", "🇨🇳 直连 | IPv6优先"], default-selected: "🇨🇳 直连 | IPv4优先"' + icon('flag/China.svg') + ', empty-fallback: REJECT}');
+    // 地区组与「其他节点」的类型可在设置里选（默认 select 与 Bettbox 方案一致；
+    // url-test 定时测速自动用最快的活节点，fallback 按顺序用第一个活节点、失效顺延）
+    var regionType = (state.settings && (state.settings.regionGroupType === 'url-test' || state.settings.regionGroupType === 'fallback')) ? state.settings.regionGroupType : 'select';
+    var regionAuto = regionType === 'url-test' ? ', url: https://www.gstatic.com/generate_204, interval: 300, tolerance: 50'
+      : regionType === 'fallback' ? ', url: https://www.gstatic.com/generate_204, interval: 300' : '';
     REGION_NAMES.forEach(function (rn) {
-      out.push('  - {name: ' + rn + ', type: select, include-all: true, filter: "' + REGION_FILTERS[rn] + '"' + icon(REGION_ICONS[rn]) + ', empty-fallback: REJECT}');
+      out.push('  - {name: ' + rn + ', type: ' + regionType + ', include-all: true, filter: "' + REGION_FILTERS[rn] + '"' + icon(REGION_ICONS[rn]) + regionAuto + ', empty-fallback: REJECT}');
     });
-    out.push('  - {name: 其他节点, type: select, include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + ', empty-fallback: REJECT}');
+    out.push('  - {name: 其他节点, type: ' + regionType + ', include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + regionAuto + ', empty-fallback: REJECT}');
     out.push('');
 
     // rules（用户自定义顺序与目标；为空时兜底 MATCH）
