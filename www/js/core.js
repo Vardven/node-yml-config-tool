@@ -536,6 +536,12 @@
       var ex = compileFilter(pg.excludeFilter);
       if (ex) nodes = nodes.filter(function (n) { return !ex.test(buildNodeName(n)); });
     }
+    if (name === '手动选择') {
+      // 与导出 YAML 一致：自定义分组的节点只从分组进入，不平铺在手动选择里
+      var customNames = {};
+      listGroups(state).forEach(function (g) { if (g.custom) customNames[g.name] = true; });
+      nodes = nodes.filter(function (n) { return !customNames[n.groupName]; });
+    }
     return nodes;
   }
   function listGroups(state) {
@@ -814,7 +820,18 @@
     var svcBase = ['默认代理', '手动选择', '香港', '日本', '美国', '新加坡', '台湾', '其他节点'];
     function icon(file) { return ', icon: "' + ICON_BASE + file + '"'; }
     out.push('  - {name: 默认代理, type: select, proxies: [香港, 日本, 美国, 新加坡, 台湾, 其他节点, 手动选择]' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
-    out.push('  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+    if (customGroups.length) {
+      // 用户自定义分组挂在「手动选择」下面作为下级分组：手动选择先列出
+      // 各自定义分组，组内节点只从分组进入、不再平铺在手动选择里
+      // （exclude-filter 按组名前缀排除）；其余节点仍由 include-all 收录
+      var manualExclude = '🇨🇳 直连' + customGroups.map(function (g) { return '|^' + escapeRegExp(g) + '\\\\|'; }).join('');
+      out.push('  - {name: 手动选择, type: select, proxies: [' + customGroups.join(', ') + '], include-all: true, exclude-filter: "' + manualExclude + '"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+      customGroups.forEach(function (g) {
+        out.push('  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
+      });
+    } else {
+      out.push('  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+    }
     var services = [
       ['AI', 'common/Anthropic.svg', null, '美国'],
       ['YouTube', 'common/YouTube.svg', null, null],
@@ -845,9 +862,6 @@
       out.push('  - {name: ' + rn + ', type: select, include-all: true, filter: "' + REGION_FILTERS[rn] + '"' + icon(REGION_ICONS[rn]) + ', empty-fallback: REJECT}');
     });
     out.push('  - {name: 其他节点, type: select, include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + ', empty-fallback: REJECT}');
-    customGroups.forEach(function (g) {
-      out.push('  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
-    });
     out.push('');
 
     // rules（用户自定义顺序与目标；为空时兜底 MATCH）
