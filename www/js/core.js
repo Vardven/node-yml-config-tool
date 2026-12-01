@@ -417,9 +417,9 @@
   // 与导出 YAML 里的 proxy-groups 一一对应（只收录直接装节点的组）；filter 与模板保持一致
   var POLICY_GROUPS = [
     { name: '🌐 全部节点', filter: null },
-    { name: '♻️ 自动选择', filter: '^((?!(DIRECT)).)*$' },
-    { name: '☢ 负载均衡-散列', filter: '^((?!(DIRECT)).)*$' },
-    { name: '☢ 负载均衡-轮询', filter: '^((?!(DIRECT)).)*$' },
+    { name: '♻️ 自动选择', filter: '^((?!(DIRECT|🇨🇳 直连)).)*$' },
+    { name: '☢ 负载均衡-散列', filter: '^((?!(DIRECT|🇨🇳 直连)).)*$' },
+    { name: '☢ 负载均衡-轮询', filter: '^((?!(DIRECT|🇨🇳 直连)).)*$' },
     { name: '🇭🇰香港节点', filter: '港|HK|hk|Hong Kong|HongKong|hongkong' },
     { name: '🇨🇳台湾节点', filter: '台|新北|彰化|TW|Taiwan' },
     { name: '🇯🇵日本节点', filter: '日本|川日|东京|大阪|泉日|埼玉|沪日|深日|JP|Japan' },
@@ -428,7 +428,7 @@
     { name: '🇺🇲美国节点', filter: '美|波特兰|达拉斯|俄勒冈|凤凰城|费利蒙|硅谷|拉斯维加斯|洛杉矶|圣何塞|圣克拉拉|西雅图|芝加哥|US|United States' },
     { name: '🇩🇪德国节点', filter: '德国|DE|Germany' },
     { name: '🇬🇧英国节点', filter: '英国|GB|Great Britain' },
-    { name: '🧿其它地区', filter: '(?i)^(?!.*(?:港|hk|hongkong|台|tw|taiwan|日|jp|japan|新加坡|sg|singapore|美|us|unitedstates|英国|gb|great britain|德国|de|germany|kr|korea|首尔|韩|韓)).*' }
+    { name: '🧿其它地区', filter: '(?i)^(?!.*(?:港|hk|hongkong|台|tw|taiwan|日|jp|japan|新加坡|sg|singapore|美|us|unitedstates|英国|gb|great britain|德国|de|germany|kr|korea|首尔|韩|韓|直连)).*' }
   ];
   // ------------------------------------------------------------ 分流规则（可自定义）
   var RULE_PROVIDERS = ['private_domain', 'apple_domain', 'ai_ip', 'bilibili_domain', 'spotify_domain',
@@ -764,23 +764,20 @@
     out.push('      - 240.0.0.0/4');
     out.push('');
 
-    // proxies
-    if (state.nodes.length) {
-      out.push('proxies:');
-      // 按分组、添加顺序输出
-      state.nodes.forEach(function (n) { out.push(nodeYaml(n)); });
-    } else {
-      out.push('proxies: []');
-    }
+    // proxies：先输出两个内置直连代理（供「🎯 全球直连」二选一），再输出用户节点
+    out.push('proxies:');
+    out.push('  - {name: "🇨🇳 直连 | IPv4优先", type: direct, ip-version: ipv4-prefer}');
+    out.push('  - {name: "🇨🇳 直连 | IPv6优先", type: direct, ip-version: ipv6-prefer}');
+    state.nodes.forEach(function (n) { out.push(nodeYaml(n)); });
     out.push('');
 
     // proxy-groups
     out.push('proxy-groups:');
     var selNames = ['♻️ 自动选择', '🌐 全部节点'].concat(customGroups, ['🇭🇰香港节点', '🇨🇳台湾节点', '🇯🇵日本节点', '🇸🇬新加坡节点', '🇰🇷韩国节点', '🇺🇲美国节点', '🇩🇪德国节点', '🇬🇧英国节点', '🧿其它地区', 'DIRECT']);
     out.push('  - {name: 🚀 节点选择, type: select, proxies: [' + selNames.join(', ') + ']}');
-    out.push('  - {name: ♻️ 自动选择, type: url-test, include-all: true, tolerance: 20, interval: 300, lazy: true, filter: "^((?!(DIRECT)).)*$"}');
-    out.push('  - {name: ☢ 负载均衡-散列, type: load-balance, strategy: consistent-hashing, <<: *best, filter: "^((?!(DIRECT)).)*$"}');
-    out.push('  - {name: ☢ 负载均衡-轮询, type: load-balance, strategy: round-robin, <<: *best, filter: "^((?!(DIRECT)).)*$"}');
+    out.push('  - {name: ♻️ 自动选择, type: url-test, include-all: true, tolerance: 20, interval: 300, lazy: true, filter: "^((?!(DIRECT|🇨🇳 直连)).)*$"}');
+    out.push('  - {name: ☢ 负载均衡-散列, type: load-balance, strategy: consistent-hashing, <<: *best, filter: "^((?!(DIRECT|🇨🇳 直连)).)*$"}');
+    out.push('  - {name: ☢ 负载均衡-轮询, type: load-balance, strategy: round-robin, <<: *best, filter: "^((?!(DIRECT|🇨🇳 直连)).)*$"}');
     out.push('  - {name: 🌐 全部节点, type: select, include-all: true}');
     customGroups.forEach(function (g) {
       out.push('  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
@@ -790,7 +787,7 @@
     });
     out.push('  - {name: 📹 哔哩哔哩, type: select, proxies: [DIRECT, 🚀 节点选择, ☢ 负载均衡-散列, ☢ 负载均衡-轮询, ♻️ 自动选择, 🇭🇰香港节点, 🇨🇳台湾节点, 🇯🇵日本节点, 🇸🇬新加坡节点, 🇰🇷韩国节点, 🇺🇲美国节点, 🇩🇪德国节点, 🇬🇧英国节点, 🧿其它地区, 🌐 全部节点]}');
     out.push('  - {name: 🍎 Apple, type: select, proxies: [DIRECT, 🚀 节点选择, ♻️ 自动选择, 🌐 全部节点]}');
-    out.push('  - {name: 🎯 全球直连, type: select, proxies: [DIRECT, 🚀 节点选择]}');
+    out.push('  - {name: 🎯 全球直连, type: select, proxies: ["🇨🇳 直连 | IPv4优先", "🇨🇳 直连 | IPv6优先"]}');
     out.push('  - {name: 🐟 漏网之鱼, <<: *pr}');
     var regions = [
       ['🇭🇰香港节点', '港|HK|hk|Hong Kong|HongKong|hongkong'],
@@ -805,7 +802,7 @@
     regions.forEach(function (r) {
       out.push('  - {name: ' + r[0] + ', type: url-test, include-all: true, tolerance: 20, interval: 300, filter: "' + r[1] + '"}');
     });
-    out.push('  - {name: 🧿其它地区, type: select, include-all: true, filter: "(?i)^(?!.*(?:港|hk|hongkong|台|tw|taiwan|日|jp|japan|新加坡|sg|singapore|美|us|unitedstates|英国|gb|great britain|德国|de|germany|kr|korea|首尔|韩|韓)).*"}');
+    out.push('  - {name: 🧿其它地区, type: select, include-all: true, filter: "(?i)^(?!.*(?:港|hk|hongkong|台|tw|taiwan|日|jp|japan|新加坡|sg|singapore|美|us|unitedstates|英国|gb|great britain|德国|de|germany|kr|korea|首尔|韩|韓|直连)).*"}');
     out.push('');
 
     // rules（用户自定义顺序与目标；为空时兜底 MATCH）
