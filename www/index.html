@@ -205,8 +205,19 @@
       </label>
     </div>
     <div class="card">
+      <h3>DNS 设置</h3>
+      <label>DNS 方案
+        <select id="dns-scheme">
+          <option value="bettbox">Bettbox 方案（按服务分家解析）</option>
+          <option value="classic">经典方案（国内主解析 + 国外兜底）</option>
+        </select>
+      </label>
+      <p class="hint">Bettbox 方案按服务分家解析：国内域名直连解析，国外服务域名走各自的代理组解析；经典方案先问国内 DNS，答回的 IP 不是中国 IP 时改用国外 DNS 重查。</p>
+      <label class="check"><input type="checkbox" id="hosts-optimize"> 启用 hosts 优化（修复 Google Play 下载、钉死 DoH 服务器地址）</label>
+    </div>
+    <div class="card">
       <h3>检查更新</h3>
-      <p>当前版本：<span id="app-version">v1.0.32</span></p>
+      <p>当前版本：<span id="app-version">v1.0.33</span></p>
       <div class="row">
         <button id="check-update-btn">检查更新</button>
       </div>

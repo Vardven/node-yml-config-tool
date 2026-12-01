@@ -785,9 +785,34 @@
     out.push('  auto-detect-interface: true');
     out.push('');
 
-    // dns
+    // dns（方案在设置里切换，默认 Bettbox：按服务分家解析——国内域名直连
+    // 解析、国外服务域名走各自的代理组解析、节点域名用国内 DoH 解析；
+    // classic 为经典方案：国内 DoH 主解析 + 国外 fallback 按 geoip 兜底校验）
+    var dnsScheme = (state.settings && state.settings.dnsScheme === 'classic') ? 'classic' : 'bettbox';
     out.push('dns:');
     out.push('  enable: true');
+    if (dnsScheme === 'bettbox') {
+      var dohDirect = '["https://223.5.5.5/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"]';
+      out.push('  ipv6: true');
+      out.push('  cache-algorithm: arc');
+      out.push('  default-nameserver: ["223.6.6.6#DIRECT", "119.29.29.29#DIRECT"]');
+      out.push('  enhanced-mode: fake-ip');
+      out.push('  fake-ip-filter: ["*", rule-set:cn, rule-set:geolocation-cn, rule-set:microsoft_cn, rule-set:games_cn, rule-set:apple_cn, rule-set:nvidia_cn, rule-set:synology, rule-set:private, rule-set:fakeip_filter, rule-set:connectcheck, rule-set:googlefcm]');
+      out.push('  fake-ip-range: 198.18.0.1/15');
+      out.push('  fake-ip-range6: 2001:2::1/48');
+      out.push('  nameserver: ["tcp://1.1.1.1#默认代理", "8.8.8.8#默认代理"]');
+      out.push('  nameserver-policy:');
+      out.push('    "*": system');
+      out.push('    rule-set:private: system');
+      out.push('    rule-set:douyin: ["180.184.1.1#DIRECT", "180.184.2.2#DIRECT"]');
+      [['ai', 'AI'], ['youtube', 'YouTube'], ['google', 'Google'], ['telegram', 'Telegram'], ['github', 'GitHub'], ['tiktok', 'TikTok'], ['twitter', 'Twitter'], ['meta', 'Meta'], ['netflix', 'Netflix'], ['cryptocurrency', 'Crypto']].forEach(function (pg) {
+        out.push('    rule-set:' + pg[0] + ': ["tcp://1.1.1.1#' + pg[1] + '", "8.8.8.8#' + pg[1] + '"]');
+      });
+      out.push('    "rule-set:cn,geolocation-cn,microsoft_cn,games_cn,apple_cn,nvidia_cn,synology": ' + dohDirect);
+      out.push('  proxy-server-nameserver: ' + dohDirect);
+      out.push('  direct-nameserver: ' + dohDirect);
+      out.push('  direct-nameserver-follow-policy: true');
+    } else {
     out.push('  listen: 0.0.0.0:53');
     out.push('  ipv6: false');
     out.push('  default-nameserver:');
@@ -822,7 +847,17 @@
     out.push('      - 198.18.0.0/15');
     out.push('      - 224.0.0.0/4');
     out.push('      - 240.0.0.0/4');
+    }
     out.push('');
+
+    // hosts（设置里可关）：钉死 DoH 服务器地址防劫持/环路 + 修复 Google Play 下载
+    if (!state.settings || state.settings.hostsOptimize !== false) {
+      out.push('hosts:');
+      out.push('  services.googleapis.cn: services.googleapis.com');
+      out.push('  dns.alidns.com: [223.5.5.5, 223.6.6.6, "2400:3200::1", "2400:3200:baba::1"]');
+      out.push('  doh.pub: [120.53.53.53, 1.12.12.12, "2402:4e00:1::", "2402:4e00::"]');
+      out.push('');
+    }
 
     // proxies：先输出两个内置直连代理（供「直连」组二选一），再输出用户节点
     out.push('proxies:');
@@ -934,6 +969,13 @@
       ['facebook_ip', 'ipcidr', 'geoip/facebook.mrs'],
       ['netflix_ip', 'ipcidr', 'geoip/netflix.mrs']
     ];
+    if (dnsScheme === 'bettbox') {
+      // Bettbox 的 DNS 另引用这 4 个规则集（国内域名、抖音、fake-ip 豁免、连通性检查）
+      rpList.push(['cn', 'domain', 'geosite/cn.mrs']);
+      rpList.push(['douyin', 'domain', 'geosite/douyin.mrs']);
+      rpList.push(['fakeip_filter', 'domain', 'geosite/fakeip-filter.mrs']);
+      rpList.push(['connectcheck', 'domain', 'geosite/connectivity-check.mrs']);
+    }
     rpList.forEach(function (p) {
       out.push('  ' + p[0] + ': {type: http, behavior: ' + p[1] + ', format: mrs, interval: 86400, url: "' + rpBase + p[2] + '", path: ./ruleset/' + p[0] + '.mrs}');
     });

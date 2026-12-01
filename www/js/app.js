@@ -24,6 +24,9 @@
     s.groups = (s.groups || []).filter(function (g) { return g !== '默认' && g !== Core.ALL_GROUP; });
     s.nodes.forEach(function (n) { if (n.groupName === '默认') n.groupName = Core.ALL_GROUP; });
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
+    // DNS 方案默认 Bettbox（设置里可切经典方案）；hosts 优化默认开
+    if (s.settings.dnsScheme !== 'bettbox' && s.settings.dnsScheme !== 'classic') s.settings.dnsScheme = 'bettbox';
+    if (typeof s.settings.hostsOptimize !== 'boolean') s.settings.hostsOptimize = true;
     if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(); s.rulesScheme = 'bettbox1'; return s; }
     // 方案迁移（一次性）：v1.0.28 起分组与默认规则改为 Bettbox 托管模式方案。
     // 旧方案的内置规则整体退役（按旧出厂签名识别），用户自加规则保留，
@@ -945,6 +948,25 @@
         save();
       });
     }
+    // DNS 设置：方案切换与 hosts 优化开关，改动立即保存并用于下次导出
+    var dnsSel = $('dns-scheme');
+    if (dnsSel) {
+      dnsSel.value = (state.settings && state.settings.dnsScheme) || 'bettbox';
+      dnsSel.addEventListener('change', function () {
+        if (!state.settings) state.settings = {};
+        state.settings.dnsScheme = dnsSel.value;
+        save();
+      });
+    }
+    var hostsChk = $('hosts-optimize');
+    if (hostsChk) {
+      hostsChk.checked = !state.settings || state.settings.hostsOptimize !== false;
+      hostsChk.addEventListener('change', function () {
+        if (!state.settings) state.settings = {};
+        state.settings.hostsOptimize = hostsChk.checked;
+        save();
+      });
+    }
     $('update-now-btn').addEventListener('click', function () { startInAppUpdate(); });
     $('update-later-btn').addEventListener('click', function () { $('update-modal').hidden = true; });
     var openFolderBtn = $('update-open-folder-btn');
@@ -952,7 +974,7 @@
   }
 
   // ---------------------------------------------------------------- 更新检测
-  var APP_VERSION = '1.0.32';
+  var APP_VERSION = '1.0.33';
   var LATEST_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases/latest';
   var RELEASES_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases?per_page=10';
   var updateReleaseUrl = 'https://github.com/Vardven/node-yml-config-tool/releases/latest';
