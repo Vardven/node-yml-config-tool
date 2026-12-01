@@ -8,8 +8,14 @@ contextBridge.exposeInMainWorld('nativeFetch', function (url, headers) {
   return ipcRenderer.invoke('fetch-text', url, headers);
 });
 
-contextBridge.exposeInMainWorld('nativeUpdate', function (url, filename) {
-  return ipcRenderer.invoke('download-update', url, filename);
+contextBridge.exposeInMainWorld('nativeUpdate', function (url, filename, size) {
+  return ipcRenderer.invoke('download-update', url, filename, size);
+});
+contextBridge.exposeInMainWorld('nativeUpdateDownloaded', function (filename, size) {
+  return ipcRenderer.invoke('update-downloaded', filename, size);
+});
+contextBridge.exposeInMainWorld('nativeOpenUpdateFolder', function () {
+  return ipcRenderer.invoke('open-update-folder');
 });
 contextBridge.exposeInMainWorld('onUpdateProgress', function (cb) {
   ipcRenderer.on('update-progress', function (event, pct) { cb(pct); });

@@ -12,50 +12,106 @@ ipcMain.handle('fetch-text', async (event, url, headers) => {
 });
 
 // ---------------------------------------------------------------------------
-// 软件内更新：下载新版安装包到临时目录并打开安装程序（exe 打开后退出本应用让安装继续）
+// 软件内更新：下载新版安装包并打开安装程序（exe 打开后退出本应用让安装继续）。
+// 安装包放在 userData/updates 持久目录（不用临时目录）：同名且大小一致的
+// 文件已存在时跳过重复下载、直接安装。下载与启动都写 update.log，更新出
+// 问题时能查到卡在哪一步，而不是像旧版那样静默失败、无迹可寻。
 // ---------------------------------------------------------------------------
-ipcMain.handle('download-update', async (event, url, filename) => {
+function updatesDir() {
+  const dir = path.join(app.getPath('userData'), 'updates');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  return dir;
+}
+function updateLog(line) {
+  try { fs.appendFileSync(path.join(updatesDir(), 'update.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) {}
+}
+function downloadedFile(filename, size) {
+  const safe = path.basename(String(filename || ''));
+  if (!safe || !(Number(size) > 0)) return null;
+  const dest = path.join(updatesDir(), safe);
+  try {
+    const st = fs.statSync(dest);
+    if (st.isFile() && st.size === Number(size)) return dest;
+  } catch (e) {}
+  return null;
+}
+
+ipcMain.handle('update-downloaded', async (event, filename, size) => {
+  return { downloaded: !!downloadedFile(filename, size), dir: updatesDir() };
+});
+
+ipcMain.handle('open-update-folder', async () => {
+  await shell.openPath(updatesDir());
+  return { ok: true };
+});
+
+ipcMain.handle('download-update', async (event, url, filename, size) => {
   const safe = path.basename(String(filename || 'update.bin'));
-  const dest = path.join(os.tmpdir(), safe);
-  const res = await net.fetch(String(url));
-  if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-  const total = Number(res.headers.get('content-length') || 0);
-  const file = fs.createWriteStream(dest);
-  const reader = res.body.getReader();
-  let got = 0;
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    got += chunk.value.length;
-    file.write(Buffer.from(chunk.value));
-    event.sender.send('update-progress', total > 0 ? Math.floor((got / total) * 100) : -1);
+  const dest = path.join(updatesDir(), safe);
+  let reused = false;
+  if (downloadedFile(safe, size)) {
+    reused = true;
+    updateLog('reuse existing ' + safe + ' (' + Number(size) + ' bytes), skip download');
+    event.sender.send('update-progress', 100);
+  } else {
+    updateLog('download start ' + safe);
+    const res = await net.fetch(String(url));
+    if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+    const total = Number(res.headers.get('content-length') || 0);
+    const file = fs.createWriteStream(dest);
+    const reader = res.body.getReader();
+    let got = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      got += chunk.value.length;
+      file.write(Buffer.from(chunk.value));
+      event.sender.send('update-progress', total > 0 ? Math.floor((got / total) * 100) : -1);
+    }
+    await new Promise((resolve, reject) => { file.end((err) => (err ? reject(err) : resolve())); });
+    updateLog('download done ' + safe + ' (' + got + ' bytes)');
   }
-  await new Promise((resolve, reject) => { file.end((err) => (err ? reject(err) : resolve())); });
   if (process.platform === 'win32' && safe.endsWith('.exe')) {
     // 安装程序延迟约 2 秒再启动、本应用先退出：否则安装程序启动太快、
     // 本应用还没退干净时它去结束进程会失败，弹「无法关闭本应用」让用户手动关。
-    // 安装版（setup）同时提权：应用本身不是管理员启动时，安装程序以管理员方式
-    // 拉起（弹 UAC），保证有权限写入安装目录；免安装版只延迟普通启动。
+    // 安装版（setup）同时提权启动（弹 UAC），保证有权限写入安装目录。
     launchInstaller(dest, /setup\.exe$/i.test(safe));
     setTimeout(() => app.quit(), 800);
   } else {
     await shell.openPath(dest);
     if (safe.endsWith('.exe')) setTimeout(() => app.quit(), 1500);
   }
-  return { ok: true };
+  return { ok: true, reused: reused };
 });
 
-// 延迟启动安装程序（与本应用进程脱离，本应用退出后它仍会执行）；
-// elevate=true 时经 PowerShell 的 Start-Process -Verb RunAs 提权，失败逐级退回普通延迟启动 / 直接打开
+// 延迟启动安装程序（与本应用进程脱离，本应用退出后它仍会执行）。
+// 写成 PowerShell 脚本文件执行，避免命令行拼引号出错；提权启动失败
+// （如 UAC 提示被取消）时脚本内自动退回普通启动——安装程序自身需要
+// 权限时会再弹自己的提权。脚本会往 update.log 留一行痕迹，事后能区分
+// 「启动器根本没跑」与「启动器跑了但安装没起来」。脚本带 BOM 写出，
+// 防止路径含中文时 PowerShell 5.1 按 ANSI 误读。
 function launchInstaller(filePath, elevate) {
-  if (!elevate) { launchDelayedPlain(filePath); return; }
+  const dir = updatesDir();
+  const esc = (s) => String(s).replace(/'/g, "''");
+  const lines = [
+    'Start-Sleep -Seconds 2',
+    "Add-Content -LiteralPath '" + esc(path.join(dir, 'update.log')) + "' -Value ((Get-Date).ToString('s') + ' launcher ran for " + esc(path.basename(filePath)) + "')"
+  ];
+  if (elevate) {
+    lines.push("try { Start-Process -FilePath '" + esc(filePath) + "' -Verb RunAs -ErrorAction Stop } catch { try { Start-Process -FilePath '" + esc(filePath) + "' -ErrorAction Stop } catch { } }");
+  } else {
+    lines.push("try { Start-Process -FilePath '" + esc(filePath) + "' -ErrorAction Stop } catch { }");
+  }
   try {
+    const script = path.join(dir, 'launch-update.ps1');
+    fs.writeFileSync(script, '﻿' + lines.join('\r\n') + '\r\n', 'utf8');
     const { spawn } = require('child_process');
-    const psPath = "'" + String(filePath).replace(/'/g, "''") + "'";
-    const child = spawn('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 2; Start-Process -FilePath ' + psPath + ' -Verb RunAs'], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.on('error', () => { launchDelayedPlain(filePath); });
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => { updateLog('powershell spawn failed, fallback to plain launch'); launchDelayedPlain(filePath); });
     child.unref();
+    updateLog('installer launch scheduled (' + (elevate ? 'elevated' : 'plain') + ') ' + path.basename(filePath));
   } catch (e) {
+    updateLog('launchInstaller error: ' + (e && e.message));
     launchDelayedPlain(filePath);
   }
 }

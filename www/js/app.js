@@ -947,10 +947,12 @@
     }
     $('update-now-btn').addEventListener('click', function () { startInAppUpdate(); });
     $('update-later-btn').addEventListener('click', function () { $('update-modal').hidden = true; });
+    var openFolderBtn = $('update-open-folder-btn');
+    if (openFolderBtn) openFolderBtn.addEventListener('click', function () { if (window.nativeOpenUpdateFolder) window.nativeOpenUpdateFolder(); });
   }
 
   // ---------------------------------------------------------------- 更新检测
-  var APP_VERSION = '1.0.30';
+  var APP_VERSION = '1.0.31';
   var LATEST_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases/latest';
   var RELEASES_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases?per_page=10';
   var updateReleaseUrl = 'https://github.com/Vardven/node-yml-config-tool/releases/latest';
@@ -999,6 +1001,18 @@
           $('update-desc').textContent = t('当前版本 v{0}，最新版本 v{1}。点「立即更新」将直接在软件内下载并安装。', APP_VERSION, latest);
           $('update-modal').hidden = false;
           applyI18n($('update-modal'));
+          // 桌面版：该版本的安装包若已下载过，按钮直接变「立即安装」；
+          // 并提供打开安装包文件夹的入口，自动安装没起来时可手动运行
+          var nowBtn = $('update-now-btn');
+          nowBtn.textContent = t('立即更新');
+          var folderBtn = $('update-open-folder-btn');
+          if (folderBtn) folderBtn.hidden = !window.nativeOpenUpdateFolder;
+          var dAsset = pickDesktopAsset();
+          if (dAsset && window.nativeUpdateDownloaded) {
+            window.nativeUpdateDownloaded(dAsset.name, dAsset.size).then(function (st) {
+              if (st && st.downloaded && !$('update-modal').hidden) nowBtn.textContent = t('立即安装');
+            }).catch(function () {});
+          }
           if (manual && out) msg(out, title, true);
         } else if (manual && out) {
           msg(out, t('已是最新版本（v{0}）', APP_VERSION), true);
@@ -1007,6 +1021,25 @@
       .catch(function () {
         if (manual && out) msg(out, '检查更新失败，请检查网络后重试', false);
       });
+  }
+
+  // 桌面版按当前平台/架构从发布附件里挑安装包（更新弹窗与开始更新共用）
+  function pickDesktopAsset() {
+    if (!(window.nativeUpdate && window.nativePlatform)) return null;
+    var pf = window.nativePlatform;
+    var assets = (latestRelease && latestRelease.assets) || [];
+    function findAsset(pred) {
+      for (var i = 0; i < assets.length; i++) { if (pred(assets[i].name)) return assets[i]; }
+      return null;
+    }
+    if (pf.platform === 'win32') {
+      return findAsset(function (n) { return n.slice(-(pf.arch + '-setup.exe').length) === pf.arch + '-setup.exe'; }) ||
+        findAsset(function (n) { return n.slice(-(pf.arch + '-portable.exe').length) === pf.arch + '-portable.exe'; });
+    }
+    if (pf.platform === 'darwin') {
+      return findAsset(function (n) { return n.slice(-4) === '.dmg' && n.indexOf(pf.arch) !== -1; });
+    }
+    return null;
   }
 
   // 软件内更新：优先在应用内下载安装包并调起系统安装程序；任何一步做不到才打开下载页。
@@ -1025,16 +1058,9 @@
       toast(t('软件内更新失败，已打开下载页'), false);
       window.open(updateReleaseUrl, '_blank');
     }
-    // 桌面版（Electron）：主进程下载安装包到临时目录并打开安装程序
+    // 桌面版（Electron）：主进程下载安装包（已下载同版本会跳过下载）并打开安装程序
     if (window.nativeUpdate && window.nativePlatform) {
-      var pf = window.nativePlatform;
-      var asset = null;
-      if (pf.platform === 'win32') {
-        asset = findAsset(function (n) { return n.slice(-(pf.arch + '-setup.exe').length) === pf.arch + '-setup.exe'; }) ||
-          findAsset(function (n) { return n.slice(-(pf.arch + '-portable.exe').length) === pf.arch + '-portable.exe'; });
-      } else if (pf.platform === 'darwin') {
-        asset = findAsset(function (n) { return n.slice(-4) === '.dmg' && n.indexOf(pf.arch) !== -1; });
-      }
+      var asset = pickDesktopAsset();
       if (asset) {
         updating = true;
         $('update-now-btn').disabled = true;
@@ -1042,10 +1068,10 @@
         if (window.onUpdateProgress) window.onUpdateProgress(function (pct) {
           if (pct >= 0) setDesc(t('正在下载更新…{0}%', pct));
         });
-        window.nativeUpdate(asset.browser_download_url, asset.name).then(function () {
+        window.nativeUpdate(asset.browser_download_url, asset.name, asset.size).then(function (res) {
           updating = false;
           $('update-now-btn').disabled = false;
-          setDesc(t('下载完成，正在打开安装程序…'));
+          setDesc(res && res.reused ? t('安装包已下载，正在打开安装程序…') : t('下载完成，正在打开安装程序…'));
         }).catch(function () { fallback(); });
         return;
       }
