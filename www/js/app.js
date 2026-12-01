@@ -24,35 +24,76 @@
     s.groups = (s.groups || []).filter(function (g) { return g !== '默认' && g !== Core.ALL_GROUP; });
     s.nodes.forEach(function (n) { if (n.groupName === '默认') n.groupName = Core.ALL_GROUP; });
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
-    if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(); return s; }
+    if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(); s.rulesScheme = 'bettbox1'; return s; }
+    // 方案迁移（一次性）：v1.0.28 起分组与默认规则改为 Bettbox 托管模式方案。
+    // 旧方案的内置规则整体退役（按旧出厂签名识别），用户自加规则保留，
+    // 其目标若指向已改名的旧策略组，按映射改到 Bettbox 的对应组；
+    // 保留的用户规则统一放到新默认规则之后、MATCH 之前。
+    if (s.rulesScheme !== 'bettbox1') {
+      var OLD_KEYS = {};
+      ['private_domain', 'apple_domain', 'ai_domain', 'ai_ip', 'bilibili_domain', 'spotify_domain',
+        'bahamut_domain', 'youtube_domain', 'google_domain', 'onedrive_domain', 'microsoft_domain',
+        'tiktok_domain', 'telegram_domain', 'netflix_domain', 'notion_domain', 'paypal_domain',
+        'geolocation-!cn', 'cn_domain', 'google_ip', 'netflix_ip', 'telegram_ip', 'cn_ip'
+      ].forEach(function (p) { OLD_KEYS['RULE-SET|' + p] = true; });
+      var TARGET_MAP = {
+        '🚀 节点选择': '默认代理', '🎯 全球直连': '直连', '🐟 漏网之鱼': '默认代理',
+        '♻️ 自动选择': '手动选择', '☢ 负载均衡-散列': '默认代理', '☢ 负载均衡-轮询': '默认代理',
+        '🌐 全部节点': '手动选择', '🤖 AI': 'AI', '📹 YouTube': 'YouTube', '🍀 Google': 'Google',
+        '📲 Telegram': 'Telegram', '🎥 NETFLIX': 'Netflix', '🎵 TikTok': 'TikTok',
+        '🪟 Microsoft': 'Microsoft', '🍎 Apple': 'Apple', '🎵 Spotify': '默认代理',
+        '🐬 OneDrive': 'Microsoft', '📖 Notion': '默认代理', '💶 PayPal': '默认代理',
+        '📹 哔哩哔哩': '默认代理', '📹 巴哈姆特': '默认代理', '🇭🇰香港节点': '香港',
+        '🇨🇳台湾节点': '台湾', '🇯🇵日本节点': '日本', '🇸🇬新加坡节点': '新加坡',
+        '🇰🇷韩国节点': '其他节点', '🇺🇲美国节点': '美国', '🇩🇪德国节点': '其他节点',
+        '🇬🇧英国节点': '其他节点', '🧿其它地区': '其他节点'
+      };
+      var kept = [];
+      s.rules.forEach(function (r) {
+        var k = r.type + '|' + (r.payload || '');
+        if (OLD_KEYS[k]) return;
+        if (k === 'MATCH|' && r.target === '🐟 漏网之鱼') return;
+        if (TARGET_MAP[r.target]) r.target = TARGET_MAP[r.target];
+        r.builtin = false;
+        kept.push(r);
+      });
+      var freshRules = Core.defaultRules();
+      var tailRules = freshRules.splice(freshRules.length - 2, 2);
+      s.rules = freshRules.concat(kept, tailRules);
+      s.rulesScheme = 'bettbox1';
+    }
     // 内置（默认）规则完全锁定：每次加载都按类型+值与出厂默认对齐——
-    // 目标/no-resolve 被旧版本改过的强制改回（如 cn_ip 被改成香港节点组），缺失的默认规则按规范位置补回；
+    // 目标/no-resolve 被旧版本改过的强制改回，缺失的默认规则按规范位置补回；
     // 用户自加规则（匹配不上默认签名的）原样保留，位置与名称不动。
-    // 已退役的默认规则签名改名映射：ai_domain（≤v1.0.9 的写法）-> ai_ip
-    var RETIRED = { 'RULE-SET|ai_domain': 'ai_ip' };
-    s.rules.forEach(function (r) {
-      var k = r.type + '|' + (r.payload || '');
-      if (RETIRED[k]) r.payload = RETIRED[k];
-    });
+    // 默认规则里允许同签名出现多次（如 private_ip 出现两次），按出现次数逐个对齐。
     var defs = Core.defaultRules();
     var canonIdx = {};
-    defs.forEach(function (d, ix) { canonIdx[d.type + '|' + (d.payload || '')] = ix; });
-    var present = {};
+    var defCount = {};
+    var defQueue = {};
+    defs.forEach(function (d, ix) {
+      var key = d.type + '|' + (d.payload || '');
+      if (canonIdx[key] === undefined) canonIdx[key] = ix;
+      defCount[key] = (defCount[key] || 0) + 1;
+      (defQueue[key] = defQueue[key] || []).push(ix);
+    });
+    var matchedCount = {};
+    var matchedDefs = {};
     s.rules.forEach(function (r) {
       var key = r.type + '|' + (r.payload || '');
-      if (canonIdx[key] !== undefined && !present[key]) {
-        var d = defs[canonIdx[key]];
+      if (canonIdx[key] !== undefined && (matchedCount[key] || 0) < (defCount[key] || 0)) {
+        var dix = defQueue[key][matchedCount[key] || 0];
+        var d = defs[dix];
         r.target = d.target;
         if (d.noResolve) r.noResolve = true; else delete r.noResolve;
         r.builtin = true;
-        present[key] = true;
+        matchedCount[key] = (matchedCount[key] || 0) + 1;
+        matchedDefs[dix] = true;
       } else {
         r.builtin = false;
       }
     });
     defs.forEach(function (d, ix) {
-      var key = d.type + '|' + (d.payload || '');
-      if (present[key]) return;
+      if (matchedDefs[ix]) return;
       var pos = s.rules.length;
       for (var i = 0; i < s.rules.length; i++) {
         var k2 = s.rules[i].type + '|' + (s.rules[i].payload || '');
@@ -60,7 +101,7 @@
       }
       var copy = {}; Object.keys(d).forEach(function (k) { copy[k] = d[k]; });
       s.rules.splice(pos, 0, copy);
-      present[key] = true;
+      matchedDefs[ix] = true;
     });
     return s;
   }
@@ -899,7 +940,7 @@
   }
 
   // ---------------------------------------------------------------- 更新检测
-  var APP_VERSION = '1.0.27';
+  var APP_VERSION = '1.0.28';
   var LATEST_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases/latest';
   var updateReleaseUrl = 'https://github.com/Vardven/node-yml-config-tool/releases/latest';
   var latestRelease = null;

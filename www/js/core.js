@@ -58,7 +58,7 @@
 
 
   function emptyState() {
-    return { nodes: [], groups: [], subscriptions: [], rules: defaultRules(), settings: {} };
+    return { nodes: [], groups: [], subscriptions: [], rules: defaultRules(), rulesScheme: 'bettbox1', settings: {} };
   }
 
   // ---------------------------------------------------------------------------
@@ -414,61 +414,97 @@
   // 状态操作（纯函数，UI 与测试共用）
   // ---------------------------------------------------------------------------
   var ALL_GROUP = '全部节点';
+  // ---------------------------------------------------------------------------
+  // 分组方式与规则来自 Bettbox 托管模式内置脚本（appshubcc/Bettbox，其脚本
+  // 源流为 AIsouler/MyClash），规则集来自 appshubcc/bett-rules。
+  // 以下按 Bettbox 托管模式的默认开关复刻：默认代理/手动选择、15 个分流
+  // 服务组、AdBlock、双直连组、5 个地区组 + 其他节点、40 条默认规则。
+  // ---------------------------------------------------------------------------
+  var ICON_BASE = 'https://cdn.jsdelivr.net/gh/appshubcc/Qure_Style_SVG@main/icon/svg/';
+  // 地区组 filter：关键词取自 Bettbox 脚本的地区定义（其 JS 正则含环视，
+  // mihomo 的 RE2 不支持，这里按本工具惯例写成关键词交替式）
+  var REGION_FILTERS = {
+    '香港': '(?i)🇭🇰|香港|港|HK|HKG|Hong Kong',
+    '日本': '(?i)🇯🇵|日本|东京|大阪|京都|JP|JPN|Japan',
+    '美国': '(?i)🇺🇸|美国|纽约|洛杉矶|旧金山|芝加哥|休斯顿|迈阿密|西雅图|波士顿|华盛顿|拉斯维加斯|圣何塞|US|USA|America|United States',
+    '新加坡': '(?i)🇸🇬|新加坡|狮城|SG|SGP|Singapore',
+    '台湾': '(?i)🇹🇼|台湾|台北|高雄|TW|TWN|Taiwan'
+  };
+  var REGION_ICONS = {
+    '香港': 'flag/Hong_Kong.svg', '日本': 'flag/Japan.svg', '美国': 'flag/United_States.svg',
+    '新加坡': 'flag/Singapore.svg', '台湾': 'flag/China_Taiwan.svg'
+  };
+  var REGION_NAMES = ['香港', '日本', '美国', '新加坡', '台湾'];
+  // 其他节点 = 全部节点排除 5 个地区与两个直连（exclude-filter 的匹配式）
+  var OTHER_EXCLUDE = REGION_NAMES.map(function (n) { return REGION_FILTERS[n].replace('(?i)', ''); }).join('|') + '|🇨🇳 直连';
+  OTHER_EXCLUDE = '(?i)' + OTHER_EXCLUDE;
   // 与导出 YAML 里的 proxy-groups 一一对应（只收录直接装节点的组）；filter 与模板保持一致
   var POLICY_GROUPS = [
-    { name: '🌐 全部节点', filter: null },
-    { name: '♻️ 自动选择', filter: '^((?!(DIRECT|🇨🇳 直连)).)*$' },
-    { name: '☢ 负载均衡-散列', filter: '^((?!(DIRECT|🇨🇳 直连)).)*$' },
-    { name: '☢ 负载均衡-轮询', filter: '^((?!(DIRECT|🇨🇳 直连)).)*$' },
-    { name: '🇭🇰香港节点', filter: '港|HK|hk|Hong Kong|HongKong|hongkong' },
-    { name: '🇨🇳台湾节点', filter: '台|新北|彰化|TW|Taiwan' },
-    { name: '🇯🇵日本节点', filter: '日本|川日|东京|大阪|泉日|埼玉|沪日|深日|JP|Japan' },
-    { name: '🇸🇬新加坡节点', filter: '新加坡|坡|狮城|SG|Singapore' },
-    { name: '🇰🇷韩国节点', filter: 'KR|Korea|KOR|首尔|韩|韓' },
-    { name: '🇺🇲美国节点', filter: '美|波特兰|达拉斯|俄勒冈|凤凰城|费利蒙|硅谷|拉斯维加斯|洛杉矶|圣何塞|圣克拉拉|西雅图|芝加哥|US|United States' },
-    { name: '🇩🇪德国节点', filter: '德国|DE|Germany' },
-    { name: '🇬🇧英国节点', filter: '英国|GB|Great Britain' },
-    { name: '🧿其它地区', filter: '(?i)^(?!.*(?:港|hk|hongkong|台|tw|taiwan|日|jp|japan|新加坡|sg|singapore|美|us|unitedstates|英国|gb|great britain|德国|de|germany|kr|korea|首尔|韩|韓|直连)).*' }
+    { name: '手动选择', filter: null, excludeFilter: '🇨🇳 直连' },
+    { name: '香港', filter: REGION_FILTERS['香港'] },
+    { name: '日本', filter: REGION_FILTERS['日本'] },
+    { name: '美国', filter: REGION_FILTERS['美国'] },
+    { name: '新加坡', filter: REGION_FILTERS['新加坡'] },
+    { name: '台湾', filter: REGION_FILTERS['台湾'] },
+    { name: '其他节点', filter: null, excludeFilter: OTHER_EXCLUDE }
   ];
   // ------------------------------------------------------------ 分流规则（可自定义）
-  var RULE_PROVIDERS = ['private_domain', 'apple_domain', 'ai_ip', 'bilibili_domain', 'spotify_domain',
-    'bahamut_domain', 'youtube_domain', 'google_domain', 'onedrive_domain', 'microsoft_domain', 'tiktok_domain',
-    'telegram_domain', 'netflix_domain', 'notion_domain', 'paypal_domain', 'geolocation-!cn', 'cn_domain',
-    'google_ip', 'netflix_ip', 'telegram_ip', 'cn_ip'];
-  var SERVICE_GROUPS = ['📹 YouTube', '🍀 Google', '🤖 AI', '📲 Telegram', '🎥 NETFLIX', '🎵 Spotify',
-    '🎵 TikTok', '🪟 Microsoft', '🐬 OneDrive', '📖 Notion', '💶 PayPal', '📹 哔哩哔哩', '📹 巴哈姆特', '🍎 Apple',
-    '🎯 全球直连', '🐟 漏网之鱼'];
+  var RULE_PROVIDERS = ['private', 'private_ip', 'category-ads', 'geolocation-cn', 'microsoft_cn',
+    'games_cn', 'games_download_cn', 'apple_cn', 'nvidia_cn', 'synology', 'ai', 'youtube', 'googlefcm',
+    'google', 'telegram', 'github', 'microsoft', 'apple', 'steam', 'tiktok', 'twitter', 'meta', 'netflix',
+    'cryptocurrency', 'geolocation-!cn', 'cn_ip', 'openai_ip', 'google_ip', 'telegram_ip', 'microsoft_ip',
+    'apple_ip', 'steam_ip', 'tiktok_ip', 'twitter_ip', 'facebook_ip', 'netflix_ip'];
+  var SERVICE_GROUPS = ['默认代理', 'AI', 'YouTube', 'FCM', 'Google', 'Telegram', 'GitHub', 'Microsoft',
+    'Apple', 'Steam', 'TikTok', 'Twitter', 'Meta', 'Netflix', 'Crypto', 'AdBlock', '直连'];
   function defaultRules() {
     return [
-      { type: 'RULE-SET', payload: 'private_domain', target: '🎯 全球直连' },
-      { type: 'RULE-SET', payload: 'apple_domain', target: '🍎 Apple' },
-      { type: 'RULE-SET', payload: 'ai_ip', target: '🤖 AI' },
-      { type: 'RULE-SET', payload: 'bilibili_domain', target: '📹 哔哩哔哩' },
-      { type: 'RULE-SET', payload: 'spotify_domain', target: '🎵 Spotify' },
-      { type: 'RULE-SET', payload: 'bahamut_domain', target: '📹 巴哈姆特' },
-      { type: 'RULE-SET', payload: 'youtube_domain', target: '📹 YouTube' },
-      { type: 'RULE-SET', payload: 'google_domain', target: '🍀 Google' },
-      { type: 'RULE-SET', payload: 'onedrive_domain', target: '🐬 OneDrive' },
-      { type: 'RULE-SET', payload: 'microsoft_domain', target: '🪟 Microsoft' },
-      { type: 'RULE-SET', payload: 'tiktok_domain', target: '🎵 TikTok' },
-      { type: 'RULE-SET', payload: 'telegram_domain', target: '📲 Telegram' },
-      { type: 'RULE-SET', payload: 'netflix_domain', target: '🎥 NETFLIX' },
-      { type: 'RULE-SET', payload: 'notion_domain', target: '📖 Notion' },
-      { type: 'RULE-SET', payload: 'paypal_domain', target: '💶 PayPal' },
-      { type: 'RULE-SET', payload: 'geolocation-!cn', target: '🚀 节点选择' },
-      { type: 'RULE-SET', payload: 'cn_domain', target: '🎯 全球直连' },
-      { type: 'RULE-SET', payload: 'google_ip', target: '🍀 Google', noResolve: true },
-      { type: 'RULE-SET', payload: 'netflix_ip', target: '🎥 NETFLIX', noResolve: true },
-      { type: 'RULE-SET', payload: 'telegram_ip', target: '📲 Telegram', noResolve: true },
-      { type: 'RULE-SET', payload: 'cn_ip', target: '🎯 全球直连' },
-      { type: 'MATCH', payload: '', target: '🐟 漏网之鱼' }
+      { type: 'RULE-SET', payload: 'private', target: 'DIRECT' },
+      { type: 'RULE-SET', payload: 'private_ip', target: 'DIRECT', noResolve: true },
+      { type: 'RULE-SET', payload: 'category-ads', target: 'AdBlock' },
+      { type: 'RULE-SET', payload: 'geolocation-cn', target: '直连' },
+      { type: 'RULE-SET', payload: 'microsoft_cn', target: '直连' },
+      { type: 'RULE-SET', payload: 'games_cn', target: '直连' },
+      { type: 'RULE-SET', payload: 'games_download_cn', target: '直连' },
+      { type: 'RULE-SET', payload: 'apple_cn', target: '直连' },
+      { type: 'RULE-SET', payload: 'nvidia_cn', target: '直连' },
+      { type: 'RULE-SET', payload: 'synology', target: '直连' },
+      { type: 'AND', payload: '((NETWORK,UDP),(DST-PORT,443))', target: 'REJECT' },
+      { type: 'RULE-SET', payload: 'ai', target: 'AI' },
+      { type: 'RULE-SET', payload: 'youtube', target: 'YouTube' },
+      { type: 'RULE-SET', payload: 'googlefcm', target: 'FCM' },
+      { type: 'RULE-SET', payload: 'google', target: 'Google' },
+      { type: 'RULE-SET', payload: 'telegram', target: 'Telegram' },
+      { type: 'RULE-SET', payload: 'github', target: 'GitHub' },
+      { type: 'RULE-SET', payload: 'microsoft', target: 'Microsoft' },
+      { type: 'RULE-SET', payload: 'apple', target: 'Apple' },
+      { type: 'RULE-SET', payload: 'steam', target: 'Steam' },
+      { type: 'RULE-SET', payload: 'tiktok', target: 'TikTok' },
+      { type: 'RULE-SET', payload: 'twitter', target: 'Twitter' },
+      { type: 'RULE-SET', payload: 'meta', target: 'Meta' },
+      { type: 'RULE-SET', payload: 'netflix', target: 'Netflix' },
+      { type: 'RULE-SET', payload: 'cryptocurrency', target: 'Crypto' },
+      { type: 'RULE-SET', payload: 'geolocation-!cn', target: '默认代理' },
+      { type: 'RULE-SET', payload: 'cn_ip', target: '直连' },
+      { type: 'RULE-SET', payload: 'private_ip', target: 'DIRECT' },
+      { type: 'RULE-SET', payload: 'openai_ip', target: 'AI' },
+      { type: 'RULE-SET', payload: 'google_ip', target: 'Google' },
+      { type: 'RULE-SET', payload: 'telegram_ip', target: 'Telegram' },
+      { type: 'RULE-SET', payload: 'microsoft_ip', target: 'Microsoft' },
+      { type: 'RULE-SET', payload: 'apple_ip', target: 'Apple' },
+      { type: 'RULE-SET', payload: 'steam_ip', target: 'Steam' },
+      { type: 'RULE-SET', payload: 'tiktok_ip', target: 'TikTok' },
+      { type: 'RULE-SET', payload: 'twitter_ip', target: 'Twitter' },
+      { type: 'RULE-SET', payload: 'facebook_ip', target: 'Meta' },
+      { type: 'RULE-SET', payload: 'netflix_ip', target: 'Netflix' },
+      { type: 'MATCH', payload: '', target: '默认代理' },
+      { type: 'NETWORK', payload: 'UDP', target: 'REJECT' }
     ].map(function (r) { r.builtin = true; return r; });
   }
-  // 规则可选目标：内置策略组 + 服务组 + 自定义分组 + DIRECT/REJECT
+  // 规则可选目标：Bettbox 服务组 + 直接装节点的策略组 + 自定义分组 + DIRECT/REJECT
   function ruleTargets(state) {
-    var out = ['🚀 节点选择'];
-    POLICY_GROUPS.forEach(function (p) { if (out.indexOf(p.name) === -1) out.push(p.name); });
+    var out = [];
     SERVICE_GROUPS.forEach(function (n) { if (out.indexOf(n) === -1) out.push(n); });
+    POLICY_GROUPS.forEach(function (p) { if (out.indexOf(p.name) === -1) out.push(p.name); });
     listGroups(state).forEach(function (g) {
       if (g.custom && out.indexOf(g.name) === -1) out.push(g.name);
     });
@@ -481,16 +517,26 @@
   function isPolicyGroup(name) {
     return name === ALL_GROUP || POLICY_GROUPS.some(function (p) { return p.name === name; });
   }
+  function compileFilter(f) {
+    var flags = '';
+    if (f.indexOf('(?i)') === 0) { flags = 'i'; f = f.slice(4); }
+    try { return new RegExp(f, flags); } catch (e) { return null; }
+  }
   function policyGroupMembers(state, name) {
     var pg = null;
     POLICY_GROUPS.forEach(function (p) { if (p.name === name) pg = p; });
     if (!pg) return [];
-    if (!pg.filter) return state.nodes.slice();
-    var f = pg.filter, flags = '';
-    if (f.indexOf('(?i)') === 0) { flags = 'i'; f = f.slice(4); }
-    var re;
-    try { re = new RegExp(f, flags); } catch (e) { return []; }
-    return state.nodes.filter(function (n) { return re.test(buildNodeName(n)); });
+    var nodes = state.nodes.slice();
+    if (pg.filter) {
+      var re = compileFilter(pg.filter);
+      if (!re) return [];
+      nodes = nodes.filter(function (n) { return re.test(buildNodeName(n)); });
+    }
+    if (pg.excludeFilter) {
+      var ex = compileFilter(pg.excludeFilter);
+      if (ex) nodes = nodes.filter(function (n) { return !ex.test(buildNodeName(n)); });
+    }
+    return nodes;
   }
   function listGroups(state) {
     var counts = {};
@@ -652,21 +698,12 @@
     var subs = state.subscriptions || [];
     var out = [];
     out.push('# 由「Clash YML 配置工具」生成 —— Clash / mihomo 配置');
-    out.push('# 节点、分组与订阅都由使用者自行添加，工具本身不含任何预置数据。');
+    out.push('# 分组方式与规则来自 Bettbox 托管模式内置脚本（github.com/appshubcc/Bettbox），');
+    out.push('# 规则集来自 appshubcc/bett-rules，脚本源流为 AIsouler/MyClash，特此致谢。');
+    out.push('# 节点、分组与订阅都由使用者自行添加，工具本身不含任何预置节点数据。');
     out.push('');
 
-    // 锚点
     var customGroups = listGroups(state).filter(function (g) { return g.custom; }).map(function (g) { return g.name; });
-    var prNames = ['🚀 节点选择', '♻️ 自动选择', '🌐 全部节点'].concat(customGroups, ['🇭🇰香港节点', '🇨🇳台湾节点', '🇯🇵日本节点', '🇸🇬新加坡节点', '🇰🇷韩国节点', '🇺🇲美国节点', '🇩🇪德国节点', '🇬🇧英国节点', '🧿其它地区', 'DIRECT']);
-    var prList = '[' + prNames.join(', ') + ']';
-    out.push('pr: &pr {type: select, proxies: ' + prList + '}');
-    if (subs.length) {
-      var useList = subs.map(function (s) { return yamlScalar(s.name); }).join(', ');
-      out.push('best: &best {type: url-test, interval: 300, tolerance: 50, lazy: true, use: [' + useList + ']}');
-    } else {
-      out.push('best: &best {type: url-test, interval: 300, tolerance: 50, lazy: true, include-all: true}');
-    }
-    out.push('');
 
     // 订阅来源
     if (subs.length) {
@@ -764,50 +801,58 @@
     out.push('      - 240.0.0.0/4');
     out.push('');
 
-    // proxies：先输出两个内置直连代理（供「🎯 全球直连」二选一），再输出用户节点
+    // proxies：先输出两个内置直连代理（供「直连」组二选一），再输出用户节点
     out.push('proxies:');
     out.push('  - {name: "🇨🇳 直连 | IPv4优先", type: direct, ip-version: ipv4-prefer}');
     out.push('  - {name: "🇨🇳 直连 | IPv6优先", type: direct, ip-version: ipv6-prefer}');
     state.nodes.forEach(function (n) { out.push(nodeYaml(n)); });
     out.push('');
 
-    // proxy-groups
+    // proxy-groups：Bettbox 托管模式的分组结构（静态等价实现：地区组用
+    // include-all + filter 动态收录节点，服务组成员为组名引用）
     out.push('proxy-groups:');
-    var selNames = ['♻️ 自动选择', '🌐 全部节点'].concat(customGroups, ['🇭🇰香港节点', '🇨🇳台湾节点', '🇯🇵日本节点', '🇸🇬新加坡节点', '🇰🇷韩国节点', '🇺🇲美国节点', '🇩🇪德国节点', '🇬🇧英国节点', '🧿其它地区', 'DIRECT']);
-    out.push('  - {name: 🚀 节点选择, type: select, proxies: [' + selNames.join(', ') + ']}');
-    out.push('  - {name: ♻️ 自动选择, type: url-test, include-all: true, tolerance: 20, interval: 300, lazy: true, filter: "^((?!(DIRECT|🇨🇳 直连)).)*$"}');
-    out.push('  - {name: ☢ 负载均衡-散列, type: load-balance, strategy: consistent-hashing, <<: *best, filter: "^((?!(DIRECT|🇨🇳 直连)).)*$"}');
-    out.push('  - {name: ☢ 负载均衡-轮询, type: load-balance, strategy: round-robin, <<: *best, filter: "^((?!(DIRECT|🇨🇳 直连)).)*$"}');
-    out.push('  - {name: 🌐 全部节点, type: select, include-all: true}');
+    var svcBase = ['默认代理', '手动选择', '香港', '日本', '美国', '新加坡', '台湾', '其他节点'];
+    function icon(file) { return ', icon: "' + ICON_BASE + file + '"'; }
+    out.push('  - {name: 默认代理, type: select, proxies: [香港, 日本, 美国, 新加坡, 台湾, 其他节点, 手动选择]' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
+    out.push('  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+    var services = [
+      ['AI', 'common/Anthropic.svg', null, '美国'],
+      ['YouTube', 'common/YouTube.svg', null, null],
+      ['FCM', 'common/FCM.svg', true, '直连'],
+      ['Google', 'common/Google.svg', null, '美国'],
+      ['Telegram', 'common/Telegram.svg', null, null],
+      ['GitHub', 'common/GitHub.svg', null, null],
+      ['Microsoft', 'common/Microsoft.svg', true, null],
+      ['Apple', 'common/Apple.svg', true, null],
+      ['Steam', 'common/Steam.svg', true, null],
+      ['TikTok', 'common/TikTok.svg', null, '日本'],
+      ['Twitter', 'common/Twitter.svg', null, null],
+      ['Meta', 'common/Meta.svg', null, null],
+      ['Netflix', 'common/Netflix.svg', null, null],
+      ['Crypto', 'common/Bitcoin.svg', null, '日本']
+    ];
+    services.forEach(function (sv) {
+      var members = svcBase.slice();
+      if (sv[2]) members.push('直连');
+      var line = '  - {name: ' + sv[0] + ', type: select, proxies: [' + members.join(', ') + ']';
+      if (sv[3]) line += ', default-selected: ' + sv[3];
+      line += icon(sv[1]) + ', empty-fallback: REJECT}';
+      out.push(line);
+    });
+    out.push('  - {name: AdBlock, type: select, proxies: [REJECT, PASS, 直连, 默认代理]' + icon('common/AdBlock.svg') + ', empty-fallback: REJECT}');
+    out.push('  - {name: 直连, type: select, proxies: ["🇨🇳 直连 | IPv4优先", "🇨🇳 直连 | IPv6优先"], default-selected: "🇨🇳 直连 | IPv4优先"' + icon('flag/China.svg') + ', empty-fallback: REJECT}');
+    REGION_NAMES.forEach(function (rn) {
+      out.push('  - {name: ' + rn + ', type: select, include-all: true, filter: "' + REGION_FILTERS[rn] + '"' + icon(REGION_ICONS[rn]) + ', empty-fallback: REJECT}');
+    });
+    out.push('  - {name: 其他节点, type: select, include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + ', empty-fallback: REJECT}');
     customGroups.forEach(function (g) {
       out.push('  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
     });
-    ['📹 YouTube', '🍀 Google', '🤖 AI', '📲 Telegram', '🎥 NETFLIX', '🎵 Spotify', '🎵 TikTok', '🪟 Microsoft', '🐬 OneDrive', '📖 Notion', '💶 PayPal', '📹 巴哈姆特'].forEach(function (name) {
-      out.push('  - {name: ' + name + ', <<: *pr}');
-    });
-    out.push('  - {name: 📹 哔哩哔哩, type: select, proxies: [DIRECT, 🚀 节点选择, ☢ 负载均衡-散列, ☢ 负载均衡-轮询, ♻️ 自动选择, 🇭🇰香港节点, 🇨🇳台湾节点, 🇯🇵日本节点, 🇸🇬新加坡节点, 🇰🇷韩国节点, 🇺🇲美国节点, 🇩🇪德国节点, 🇬🇧英国节点, 🧿其它地区, 🌐 全部节点]}');
-    out.push('  - {name: 🍎 Apple, type: select, proxies: [DIRECT, 🚀 节点选择, ♻️ 自动选择, 🌐 全部节点]}');
-    out.push('  - {name: 🎯 全球直连, type: select, proxies: ["🇨🇳 直连 | IPv4优先", "🇨🇳 直连 | IPv6优先"]}');
-    out.push('  - {name: 🐟 漏网之鱼, <<: *pr}');
-    var regions = [
-      ['🇭🇰香港节点', '港|HK|hk|Hong Kong|HongKong|hongkong'],
-      ['🇨🇳台湾节点', '台|新北|彰化|TW|Taiwan'],
-      ['🇯🇵日本节点', '日本|川日|东京|大阪|泉日|埼玉|沪日|深日|JP|Japan'],
-      ['🇸🇬新加坡节点', '新加坡|坡|狮城|SG|Singapore'],
-      ['🇰🇷韩国节点', 'KR|Korea|KOR|首尔|韩|韓'],
-      ['🇺🇲美国节点', '美|波特兰|达拉斯|俄勒冈|凤凰城|费利蒙|硅谷|拉斯维加斯|洛杉矶|圣何塞|圣克拉拉|西雅图|芝加哥|US|United States'],
-      ['🇩🇪德国节点', '德国|DE|Germany'],
-      ['🇬🇧英国节点', '英国|GB|Great Britain']
-    ];
-    regions.forEach(function (r) {
-      out.push('  - {name: ' + r[0] + ', type: url-test, include-all: true, tolerance: 20, interval: 300, filter: "' + r[1] + '"}');
-    });
-    out.push('  - {name: 🧿其它地区, type: select, include-all: true, filter: "(?i)^(?!.*(?:港|hk|hongkong|台|tw|taiwan|日|jp|japan|新加坡|sg|singapore|美|us|unitedstates|英国|gb|great britain|德国|de|germany|kr|korea|首尔|韩|韓|直连)).*"}');
     out.push('');
 
     // rules（用户自定义顺序与目标；为空时兜底 MATCH）
     out.push('rules:');
-    var ruleList = (state.rules && state.rules.length) ? state.rules : [{ type: 'MATCH', payload: '', target: '🐟 漏网之鱼' }];
+    var ruleList = (state.rules && state.rules.length) ? state.rules : [{ type: 'MATCH', payload: '', target: '默认代理' }];
     ruleList.forEach(function (r) {
       if (r.name) out.push('  # ' + String(r.name).replace(/[\r\n]+/g, ' '));
       if (r.type === 'MATCH') { out.push('  - MATCH,' + r.target); return; }
@@ -817,28 +862,49 @@
     });
     out.push('');
 
-    // rule-providers（MetaCubeX 公开规则库）
-    out.push('rule-anchor:');
-    out.push('  ip: &ip {type: http, interval: 86400, behavior: ipcidr, format: mrs}');
-    out.push('  domain: &domain {type: http, interval: 86400, behavior: domain, format: mrs}');
-    out.push('');
+    // rule-providers（Bettbox 的规则集仓库 appshubcc/bett-rules，与其托管模式一致）
     out.push('rule-providers:');
-    var base = 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/';
-    var geoip = 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/';
-    var domainProviders = {
-      private_domain: 'private.mrs', bilibili_domain: 'bilibili.mrs', spotify_domain: 'spotify.mrs',
-      youtube_domain: 'youtube.mrs', google_domain: 'google.mrs', telegram_domain: 'telegram.mrs',
-      netflix_domain: 'netflix.mrs', notion_domain: 'notion.mrs', paypal_domain: 'paypal.mrs',
-      onedrive_domain: 'onedrive.mrs', microsoft_domain: 'microsoft.mrs', apple_domain: 'apple-cn.mrs',
-      tiktok_domain: 'tiktok.mrs', bahamut_domain: 'bahamut.mrs',
-      'geolocation-!cn': 'geolocation-!cn.mrs', cn_domain: 'cn.mrs'
-    };
-    Object.keys(domainProviders).forEach(function (k) {
-      out.push('  ' + k + ': { <<: *domain, url: "' + base + domainProviders[k] + '" }');
-    });
-    var ipProviders = { cn_ip: 'cn.mrs', google_ip: 'google.mrs', telegram_ip: 'telegram.mrs', netflix_ip: 'netflix.mrs', ai_ip: 'ai.mrs' };
-    Object.keys(ipProviders).forEach(function (k) {
-      out.push('  ' + k + ': { <<: *ip, url: "' + geoip + ipProviders[k] + '" }');
+    var rpBase = 'https://cdn.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/';
+    var rpList = [
+      ['private', 'domain', 'geosite/private.mrs'],
+      ['private_ip', 'ipcidr', 'geoip/private.mrs'],
+      ['category-ads', 'domain', 'geosite/category-ads.mrs'],
+      ['geolocation-cn', 'domain', 'geosite/geolocation-cn.mrs'],
+      ['microsoft_cn', 'domain', 'geosite/microsoft@cn.mrs'],
+      ['games_cn', 'domain', 'geosite/category-games@cn.mrs'],
+      ['games_download_cn', 'domain', 'geosite/category-game-platforms-download@cn.mrs'],
+      ['apple_cn', 'domain', 'geosite/apple@cn.mrs'],
+      ['nvidia_cn', 'domain', 'geosite/nvidia@cn.mrs'],
+      ['synology', 'domain', 'geosite/synology.mrs'],
+      ['ai', 'domain', 'geosite/category-ai-!cn.mrs'],
+      ['youtube', 'domain', 'geosite/youtube.mrs'],
+      ['googlefcm', 'domain', 'geosite/googlefcm.mrs'],
+      ['google', 'domain', 'geosite/google.mrs'],
+      ['telegram', 'domain', 'geosite/telegram.mrs'],
+      ['github', 'domain', 'geosite/github.mrs'],
+      ['microsoft', 'domain', 'geosite/microsoft.mrs'],
+      ['apple', 'domain', 'geosite/apple.mrs'],
+      ['steam', 'domain', 'geosite/steam.mrs'],
+      ['tiktok', 'domain', 'geosite/tiktok.mrs'],
+      ['twitter', 'domain', 'geosite/twitter.mrs'],
+      ['meta', 'domain', 'geosite/meta.mrs'],
+      ['netflix', 'domain', 'geosite/netflix.mrs'],
+      ['cryptocurrency', 'domain', 'geosite/category-cryptocurrency.mrs'],
+      ['geolocation-!cn', 'domain', 'geosite/geolocation-!cn.mrs'],
+      ['cn_ip', 'ipcidr', 'geoip/cn.mrs'],
+      ['openai_ip', 'ipcidr', 'geoip/openai.mrs'],
+      ['google_ip', 'ipcidr', 'geoip/google.mrs'],
+      ['telegram_ip', 'ipcidr', 'geoip/telegram.mrs'],
+      ['microsoft_ip', 'ipcidr', 'geoip/microsoft.mrs'],
+      ['apple_ip', 'ipcidr', 'geoip/apple.mrs'],
+      ['steam_ip', 'ipcidr', 'geoip/steam.mrs'],
+      ['tiktok_ip', 'ipcidr', 'geoip/tiktok.mrs'],
+      ['twitter_ip', 'ipcidr', 'geoip/twitter.mrs'],
+      ['facebook_ip', 'ipcidr', 'geoip/facebook.mrs'],
+      ['netflix_ip', 'ipcidr', 'geoip/netflix.mrs']
+    ];
+    rpList.forEach(function (p) {
+      out.push('  ' + p[0] + ': {type: http, behavior: ' + p[1] + ', format: mrs, interval: 86400, url: "' + rpBase + p[2] + '", path: ./ruleset/' + p[0] + '.mrs}');
     });
     out.push('');
     return out.join('\n');
