@@ -66,5 +66,5 @@
     "serve": "npx --yes serve www -p 8080",
     "start": "electron ."
   },
-  "version": "1.0.38"
+  "version": "1.0.39"
 }

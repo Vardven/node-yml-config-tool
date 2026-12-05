@@ -215,7 +215,7 @@
   // ---------------------------------------------------------------- 分组
   var openPolicy = {};
   function renderGroups() {
-    $('policy-list').innerHTML = Core.POLICY_GROUPS.map(function (pg) {
+    var policyHtml = Core.POLICY_GROUPS.map(function (pg) {
       var members = Core.policyGroupMembers(state, pg.name);
       var open = !!openPolicy[pg.name];
       return '<div class="card"><div class="card-head"><strong>' + esc(pg.name) + '</strong><span>' + esc(t('{0} 个节点', members.length)) + '</span></div>' +
@@ -223,6 +223,13 @@
         (open ? '<div class="member-list">' + (members.length ? members.map(function (n) { return '<div class="member-item">' + esc(Core.buildNodeName(n)) + '</div>'; }).join('') : '<div class="hint">暂无节点</div>') + '</div>' : '') +
         '</div>';
     }).join('');
+    // 订阅分组：与导出配置一致，每个订阅自动生成一个同名分组挂在「手动选择」下；
+    // 成员是订阅在客户端加载的节点，工具内不拉取、不计数
+    var subHtml = Core.subscriptionGroupNames(state).map(function (name) {
+      return '<div class="card"><div class="card-head"><strong>' + esc(name) + '</strong><span>' + esc(t('订阅分组')) + '</span></div>' +
+        '<div class="hint">节点由该订阅提供，导出配置后在客户端里加载；订阅改名或删除后此分组随之变化。</div></div>';
+    }).join('');
+    $('policy-list').innerHTML = policyHtml + subHtml;
     var groups = Core.listGroups(state).filter(function (g) { return g.custom; });
     $('group-empty').style.display = groups.length ? 'none' : 'block';
     $('group-list').innerHTML = groups.map(function (g) {
@@ -986,7 +993,7 @@
   }
 
   // ---------------------------------------------------------------- 更新检测
-  var APP_VERSION = '1.0.38';
+  var APP_VERSION = '1.0.39';
   var LATEST_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases/latest';
   var RELEASES_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases?per_page=10';
   var updateReleaseUrl = 'https://github.com/Vardven/node-yml-config-tool/releases/latest';

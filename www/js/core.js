@@ -517,7 +517,24 @@
       { type: 'NETWORK', payload: 'UDP', target: 'REJECT' }
     ].map(function (r) { r.builtin = true; return r; });
   }
-  // 规则可选目标：Bettbox 服务组 + 直接装节点的策略组 + 自定义分组 + DIRECT/REJECT
+  // 订阅自动分组：每个订阅在导出的配置里生成一个同名分组（use 对应订阅），
+  // 挂在「手动选择」下面。订阅名与内置组/自定义组重名时跳过，避免同名组冲突。
+  function subscriptionGroupNames(state) {
+    var taken = {};
+    SERVICE_GROUPS.forEach(function (n) { taken[n] = true; });
+    POLICY_GROUPS.forEach(function (p) { taken[p.name] = true; });
+    taken[ALL_GROUP] = true;
+    listGroups(state).forEach(function (g) { if (g.custom) taken[g.name] = true; });
+    var out = [];
+    (state.subscriptions || []).forEach(function (s) {
+      var name = String((s && s.name) || '').trim();
+      if (!name || taken[name]) return;
+      taken[name] = true;
+      out.push(name);
+    });
+    return out;
+  }
+  // 规则可选目标：Bettbox 服务组 + 直接装节点的策略组 + 自定义分组 + 订阅分组 + DIRECT/REJECT
   function ruleTargets(state) {
     var out = [];
     SERVICE_GROUPS.forEach(function (n) { if (out.indexOf(n) === -1) out.push(n); });
@@ -525,6 +542,7 @@
     listGroups(state).forEach(function (g) {
       if (g.custom && out.indexOf(g.name) === -1) out.push(g.name);
     });
+    subscriptionGroupNames(state).forEach(function (n) { if (out.indexOf(n) === -1) out.push(n); });
     out.push('DIRECT'); out.push('REJECT');
     return out;
   }
@@ -872,14 +890,21 @@
     var svcBase = ['默认代理', '手动选择'].concat(REGION_NAMES, ['其他节点']);
     function icon(file) { return ', icon: "' + ICON_BASE + file + '"'; }
     out.push('  - {name: 默认代理, type: select, proxies: [' + REGION_NAMES.concat(['其他节点', '手动选择']).join(', ') + ']' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
-    if (customGroups.length) {
-      // 用户自定义分组挂在「手动选择」下面作为下级分组：手动选择先列出
-      // 各自定义分组，组内节点只从分组进入、不再平铺在手动选择里
-      // （exclude-filter 按组名前缀排除）；其余节点仍由 include-all 收录
+    var subGroups = subscriptionGroupNames(state);
+    var manualHeads = customGroups.concat(subGroups);
+    if (manualHeads.length) {
+      // 用户自定义分组与订阅分组挂在「手动选择」下面作为下级分组：手动选择
+      // 先列出这些分组。自定义分组的节点只从分组进入、不再平铺在手动选择里
+      // （exclude-filter 按组名前缀排除）；订阅分组的成员是订阅提供的节点
+      // （use 引用订阅源），无法按名字前缀排除，仍会同时出现在手动选择里。
+      // 其余节点仍由 include-all 收录
       var manualExclude = '🇨🇳 直连' + customGroups.map(function (g) { return '|^' + escapeRegExp(g) + '\\\\|'; }).join('');
-      out.push('  - {name: 手动选择, type: select, proxies: [' + customGroups.join(', ') + '], include-all: true, exclude-filter: "' + manualExclude + '"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+      out.push('  - {name: 手动选择, type: select, proxies: [' + manualHeads.join(', ') + '], include-all: true, exclude-filter: "' + manualExclude + '"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
       customGroups.forEach(function (g) {
         out.push('  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
+      });
+      subGroups.forEach(function (g) {
+        out.push('  - {name: ' + g + ', type: select, use: [' + g + '], empty-fallback: REJECT}');
       });
     } else {
       out.push('  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
@@ -1243,6 +1268,7 @@
     POLICY_GROUPS: POLICY_GROUPS,
     isPolicyGroup: isPolicyGroup,
     policyGroupMembers: policyGroupMembers,
+    subscriptionGroupNames: subscriptionGroupNames,
     defaultRules: defaultRules,
     ruleTargets: ruleTargets,
     RULE_PROVIDERS: RULE_PROVIDERS
