@@ -221,3 +221,7 @@ CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享），见 [LICENSE
 ## ⭐ Star 趋势
 
 [![Star History Chart](https://api.star-history.com/svg?repos=Vardven/node-yml-config-tool&type=Date)](https://star-history.com/#Vardven/node-yml-config-tool&Date)
+
+## 社区
+
+本项目在 [LINUX DO](https://linux.do) 社区推广，认同并感谢 LINUX DO 社区。
