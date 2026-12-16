@@ -217,3 +217,7 @@ CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享），见 [LICENSE
 简单说：可以免费使用、查看和修改源码，但**不得用于商业用途**；使用或修改必须**注明原作者 Vardven 及本仓库地址**；修改后的版本必须以**相同协议**公开发布。
 
 作者：Vardven
+
+## ⭐ Star 趋势
+
+[![Star History Chart](https://api.star-history.com/svg?repos=Vardven/node-yml-config-tool&type=Date)](https://star-history.com/#Vardven/node-yml-config-tool&Date)
