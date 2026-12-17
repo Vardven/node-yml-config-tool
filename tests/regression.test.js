@@ -535,6 +535,20 @@ test('10.4 订阅 proxy-providers 不再强制 skip-cert-verify；节点自身�
   mustInclude(y2, '    skip-cert-verify: true\n');
 });
 
+test('11.1 NSIS 逐文件实时明细：模板补丁脚本、复制函数、版本锁定与 postinstall', function () {
+  var patch = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'patch-nsis.js'), 'utf8');
+  var nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer-details.nsh'), 'utf8');
+  var pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.ok(patch.indexOf('Call YmlCopyExtractedTree') !== -1, '补丁应把 7z 整目录复制替换为逐文件复制函数');
+  assert.ok(patch.indexOf('extractAppPackage.nsh') !== -1);
+  assert.ok(nsh.indexOf('Function YmlCopyDir') !== -1 && nsh.indexOf('Function YmlCopyExtractedTree') !== -1, '应定义逐文件复制函数');
+  assert.ok(nsh.indexOf('[写入新版]') !== -1, '每写入一个文件应立即打印明细');
+  assert.ok(nsh.indexOf('IfErrors yml_copy_file_failed') !== -1, '复制失败应保留错误标志供模板重试');
+  assert.ok(nsh.indexOf('YmlShowInstallDetails') === -1, '不应残留安装完成后再统一扫描的旧实现');
+  assert.strictEqual(pkg.devDependencies['electron-builder'], '24.13.3', 'electron-builder 应锁定版本以匹配补丁');
+  assert.strictEqual(pkg.scripts.postinstall, 'node scripts/patch-nsis.js', 'postinstall 应自动应用补丁');
+});
+
 // ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------

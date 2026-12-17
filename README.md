@@ -65,7 +65,7 @@
 
 - 桌面端应用内检查更新并下载安装包，**安装包保存到系统默认下载目录**（Windows 即「下载」文件夹，与浏览器下载一致），同一版本已下载且大小一致时跳过重复下载；更新日志保留在 `userData/updates/update.log`，不会往下载目录写日志；更新弹窗可直接打开安装包所在文件夹。
 - **更新包强制 SHA-256 校验**：桌面端安装包下载/复用前都与 GitHub Release 附件 `asset.digest`（`sha256:…`）比对，先写入 `.part`，校验通过才重命名并启动安装程序；`digest` 缺失/格式非法/哈希不匹配时拒绝启动并回退到 Releases 下载页。
-- **Windows 安装界面明细**：展开安装明细框，安装前列举被旧版卸载程序移除的旧版文件，新版释放后逐条列出写入的新版文件（相对路径 + 大小），并给出删除/写入数量与体积汇总及安装收尾信息。
+- **Windows 安装界面明细**：展开安装明细框；安装阶段先用旧版卸载程序移除旧版并在明细中列出被删除的旧版文件清单，随后**逐文件复制**新版程序，每写入一个文件立即输出 `[写入新版] 相对路径 [大小]`（不再等全部解压完成后集中输出），结束时给出删除/写入数量与体积汇总及安装收尾信息。
 - 策略组默认选择：FCM 默认「默认代理」（避免 `mtalk.google.com` 直连被阻断导致通知不可用），Apple 默认「直连」，组内保留全部选项。
 
 ---
@@ -169,9 +169,9 @@ npm test            # 运行回归测试（tests/regression.test.js）
 npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
-- 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验等 **33 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
-- Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供。
+- 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细等 **34 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
 
@@ -202,9 +202,11 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 │   └── capacitor-apptools/     # 安卓应用内更新（设备架构、安装器）
 ├── build/
 │   ├── icon.png                # 应用图标
-│   └── installer-details.nsh   # Windows NSIS 安装/卸载逐文件明细
+│   └── installer-details.nsh   # Windows NSIS 安装/卸载明细与逐文件复制函数
+├── scripts/
+│   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（33 项）
+│   └── regression.test.js      # 回归测试（34 项）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）
