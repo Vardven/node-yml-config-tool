@@ -53,7 +53,8 @@
   "devDependencies": {
     "@capacitor/cli": "^6.1.2",
     "electron": "^31.7.7",
-    "electron-builder": "24.13.3"
+    "electron-builder": "24.13.3",
+    "wrangler": "^4.175.0"
   },
   "license": "MIT",
   "main": "electron/main.js",
@@ -63,6 +64,7 @@
     "cap:add:android": "cap add android",
     "cap:open:android": "cap open android",
     "cap:sync": "cap sync",
+    "deploy": "wrangler deploy",
     "postinstall": "node scripts/patch-nsis.js",
     "serve": "npx --yes serve www -p 8080",
     "start": "electron .",

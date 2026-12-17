@@ -95,7 +95,17 @@
 
 ### 网页版
 
-- **一键部署**：点 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button) 按钮授权后按提示部署，得到 `https://<项目名>.<子域>.workers.dev`，手机浏览器打开后可「添加到主屏幕」。
+- **一键部署**：点 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Vardven/node-yml-config-tool) 授权后按提示部署（Cloudflare 会把本仓库克隆到你的 GitHub 账号并自动创建 Worker），得到 `https://<Worker 名>.<子域>.workers.dev`，手机浏览器打开后可「添加到主屏幕」。
+- **连接 GitHub 部署（Workers Builds）**：在 Cloudflare 控制台 **Workers & Pages → 创建 → 连接 GitHub** 选择本仓库，按下表填写后点「部署」：
+
+  | 字段 | 填写值 |
+  | --- | --- |
+  | 项目名称 | `node-yml-config-tool`（必须与 `wrangler.jsonc` 的 `name` 一致，否则构建会报名称不匹配） |
+  | 构建命令 | 留空（`www/` 是纯静态页面，无需构建） |
+  | 部署命令 | `npx wrangler deploy`（或 `npm run deploy`） |
+  | 预览命令 | `npx wrangler preview`（也可改为 `npx wrangler versions upload`） |
+
+  > 依赖会由 Workers Builds 自动安装；本仓库的 Electron / Capacitor 依赖对网页版无用，若想跳过安装加快构建，可在 Worker 的 **Settings → Build → Build variables and secrets** 添加 `SKIP_DEPENDENCY_INSTALL=1`。
 - **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管，发布目录填 `www`。
 - **本地运行**：
 
@@ -177,7 +187,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序等 **37 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置等 **38 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -213,7 +223,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（37 项）
+│   └── regression.test.js      # 回归测试（38 项）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）
@@ -221,7 +231,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── .github/workflows/          # Windows / macOS / Android 云端构建发布
 ├── capacitor.config.json
 ├── package.json                # 依赖、脚本、electron-builder 配置
-├── wrangler.jsonc              # Cloudflare 一键部署配置
+├── wrangler.jsonc              # Cloudflare Workers 静态资源部署配置
 ├── CHANGELOG.md
 ├── LICENSE
 └── README.md

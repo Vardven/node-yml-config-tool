@@ -662,6 +662,26 @@ test('12.3 reorderGroupNode 拖动节点顺序：更新 state.nodes 与导出 pr
 });
 
 // ---------------------------------------------------------------------------
+// 13) Cloudflare 部署配置
+// ---------------------------------------------------------------------------
+test('13.1 Cloudflare 部署配置：wrangler 名称与项目名一致、依赖固定、README 一键部署指向本仓库', function () {
+  var root = path.join(__dirname, '..');
+  var w = JSON.parse(fs.readFileSync(path.join(root, 'wrangler.jsonc'), 'utf8'));
+  var pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.strictEqual(w.name, pkg.name, 'wrangler.jsonc 的 name 必须与 package.json/项目名一致');
+  assert.strictEqual(w.name, 'node-yml-config-tool');
+  assert.strictEqual(w.assets && w.assets.directory, './www');
+  assert.ok(w.compatibility_date, 'wrangler 配置应有 compatibility_date');
+  assert.ok(pkg.devDependencies && pkg.devDependencies.wrangler, '应声明 wrangler 依赖以固定构建版本');
+  assert.strictEqual(pkg.scripts && pkg.scripts.deploy, 'wrangler deploy');
+  var readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  assert.ok(readme.indexOf('https://deploy.workers.cloudflare.com/?url=https://github.com/Vardven/node-yml-config-tool') !== -1,
+    'README 一键部署链接应带仓库 URL 参数');
+  assert.ok(!/(^|[^!])\[Deploy to Cloudflare\]\(https:\/\/deploy\.workers\.cloudflare\.com\/button\)/.test(readme),
+    '不能把按钮图片地址当作点击跳转链接');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

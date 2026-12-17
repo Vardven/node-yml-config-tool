@@ -50,6 +50,12 @@
 - 拖动节点前 ⋮⋮ 手柄调整组内节点顺序：只重排这些成员在 `state.nodes` 中占用的槽位，写入导出 `proxies` 顺序，联动影响所有按节点筛选的分组（地区组/自定义组/其他节点/手动选择）及 `url-test`/`fallback` 的节点顺序；其他节点位置不变。
 - 服务组定义抽为共享常量 `SERVICE_GROUP_DEFS`，导出与预览使用同一份数据，避免后续漂移；7 种界面语言补齐新增文案。
 
+### 7. Cloudflare 网页版部署修复
+
+- `wrangler.jsonc`：Worker `name` 由 `clash-yml-config-tool` 改为 `node-yml-config-tool`，与仓库名及 Cloudflare 连接 GitHub 时默认的项目名称一致（Workers Builds 要求 Dashboard 中的 Worker 名称与 Wrangler 配置 `name` 相同，否则构建失败）。
+- `package.json`：新增 `wrangler` devDependency（固定 `npx wrangler deploy` 使用的版本）与 `deploy` 脚本。
+- `README.md`：修正「Deploy to Cloudflare」按钮链接为正确的一键部署地址（带 `?url=` 仓库参数）；补充「连接 GitHub 部署（Workers Builds）」各项字段填写表，以及无需构建、可选 `SKIP_DEPENDENCY_INSTALL=1` 的说明。
+
 ---
 
 ## 升级与兼容性
@@ -63,10 +69,11 @@
 
 ## 回归测试
 
-`npm test`：**37 项全部通过**（含 `mihomo -t` 综合校验 3 项）：
+`npm test`：**38 项全部通过**（含 `mihomo -t` 综合校验 3 项）：
 - 新增 10.1–10.4：SHA-256 校验模块、digest 传递与强制校验链路、MATCH 死规则（默认 39 条/生成截断/计数/旧数据清理）、订阅不再强制 `skip-cert-verify`；
 - 新增 11.1：NSIS 逐文件实时明细（模板补丁脚本、复制函数、版本锁定与 postinstall 配置）；
 - 新增 12.1–12.3：分流预览全部分组实时成员/选项、分组顺序拖动并同步导出 `proxy-groups`、节点顺序拖动并同步导出 `proxies` 且不影响其他节点；
+- 新增 13.1：Cloudflare 部署配置（wrangler `name` 与项目名一致、`wrangler` 依赖与 `deploy` 脚本、README 一键部署链接带仓库 URL）；
 - 重写 6.3：经典 DNS 防泄漏结构与无明文服务器检查；
 - 综合.3（关闭 TUN + 关闭 hosts + 经典方案 + 内网域名）通过 `mihomo -t` 校验。
 
