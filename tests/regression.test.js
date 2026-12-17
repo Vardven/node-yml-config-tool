@@ -671,6 +671,9 @@ test('13.1 Cloudflare 部署配置：wrangler 名称与项目名一致、依赖�
   assert.strictEqual(w.name, pkg.name, 'wrangler.jsonc 的 name 必须与 package.json/项目名一致');
   assert.strictEqual(w.name, 'node-yml-config-tool');
   assert.strictEqual(w.assets && w.assets.directory, './www');
+  assert.strictEqual(w.main, 'worker/index.mjs', '应声明 /api/sub Worker 入口');
+  assert.ok(fs.existsSync(path.join(root, w.main)), 'Worker 入口文件应存在');
+  assert.ok(Array.isArray(w.assets.run_worker_first) && w.assets.run_worker_first.indexOf('/api/*') !== -1, 'Worker 应接管 /api/* 路由');
   assert.ok(w.compatibility_date, 'wrangler 配置应有 compatibility_date');
   assert.ok(pkg.devDependencies && pkg.devDependencies.wrangler, '应声明 wrangler 依赖以固定构建版本');
   assert.strictEqual(pkg.scripts && pkg.scripts.deploy, 'wrangler deploy');
@@ -679,6 +682,86 @@ test('13.1 Cloudflare 部署配置：wrangler 名称与项目名一致、依赖�
     'README 一键部署链接应带仓库 URL 参数');
   assert.ok(!/(^|[^!])\[Deploy to Cloudflare\]\(https:\/\/deploy\.workers\.cloudflare\.com\/button\)/.test(readme),
     '不能把按钮图片地址当作点击跳转链接');
+});
+
+// ---------------------------------------------------------------------------
+// 14) 网页版快捷模式：模板（精简/标准/完整）与订阅 Worker
+// ---------------------------------------------------------------------------
+test('14.1 模板：精简/标准/完整档位的规则、服务组与统计', function () {
+  var lite = Core.defaultRules('lite');
+  var std = Core.defaultRules('standard');
+  var full = Core.defaultRules('full');
+  assert.strictEqual(lite.length, 7);
+  assert.strictEqual(std.length, 28);
+  assert.strictEqual(full.length, 39);
+  function uniqueSets(rules) {
+    var s = {}; rules.forEach(function (r) { if (r.type === 'RULE-SET') s[r.payload] = true; }); return Object.keys(s).length;
+  }
+  assert.strictEqual(uniqueSets(lite), 6);
+  assert.strictEqual(uniqueSets(std), 25);
+  assert.strictEqual(uniqueSets(full), 36);
+  assert.ok(!std.some(function (r) { return ['Steam', 'TikTok', 'Twitter', 'Meta', 'Netflix', 'Crypto'].indexOf(r.target) !== -1; }), '标准版不应包含不常用服务规则');
+  assert.ok(std.some(function (r) { return r.target === 'FCM'; }), '标准版应保留 FCM');
+  var st = Core.emptyState();
+  assert.strictEqual(Core.previewGroups(st).length, 30);
+  Core.applyTemplate(st, 'lite');
+  assert.strictEqual(Core.previewGroups(st).length, 16);
+  assert.strictEqual(Core.templateStats(st, 'lite').groups, 16);
+  assert.strictEqual(Core.templateStats(st, 'lite').ruleSets, 6);
+  assert.strictEqual(Core.templateStats(st, 'standard').groups, 24);
+  assert.strictEqual(Core.templateStats(st, 'full').groups, 30);
+  assert.strictEqual(st.rules.length, 7);
+  var y = Core.generateFullYaml(st);
+  assert.ok(y.indexOf('name: AI,') === -1 && y.indexOf('rule-set:ai:') === -1, '精简版不应输出 AI 组与对应 DNS 策略');
+  assert.ok(y.indexOf('name: 默认代理,') !== -1 && y.indexOf('name: 直连,') !== -1);
+  Core.applyTemplate(st, 'standard');
+  assert.strictEqual(Core.previewGroups(st).length, 24);
+  var y2 = Core.generateFullYaml(st);
+  assert.ok(y2.indexOf('name: Steam,') === -1 && y2.indexOf('name: AI,') !== -1);
+  assert.ok(y2.indexOf('rule-set:tiktok:') === -1 && y2.indexOf('rule-set:ai:') !== -1);
+});
+
+test('14.2 applyTemplate：保留目标有效的自定义规则、丢弃失效规则、清空分组顺序', function () {
+  var st = previewState();
+  st.rules.push({ type: 'DOMAIN-SUFFIX', payload: 'example.org', target: 'Steam', builtin: false });
+  st.rules.push({ type: 'DOMAIN', payload: 'my.example', target: '我的组', builtin: false });
+  st.settings.groupOrder = ['我的组', '默认代理'];
+  var res = Core.applyTemplate(st, 'lite');
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.dropped, 1);
+  assert.deepStrictEqual(st.settings.groupOrder, []);
+  assert.ok(!st.rules.some(function (r) { return r.payload === 'example.org'; }), '指向被裁掉服务的规则应丢弃');
+  var custom = st.rules.filter(function (r) { return r.payload === 'my.example'; });
+  assert.strictEqual(custom.length, 1, '指向自定义分组的规则应保留');
+  assert.ok(st.rules.indexOf(custom[0]) < st.rules.map(function (r) { return r.type; }).indexOf('MATCH'), '自定义规则应在 MATCH 之前');
+  assert.strictEqual(st.rules.filter(function (r) { return r.builtin; }).length, 7);
+  assert.strictEqual(Core.applyTemplate(st, 'bogus').ok, false);
+  assert.strictEqual(Core.applyTemplate(st, 'lite').ok, true, '再次应用不应残留旧的内置规则');
+  assert.strictEqual(st.rules.length, 8);
+});
+
+test('14.3 订阅 Worker /api/sub：gzip/明文回传 YAML，非法输入拒绝', function () {
+  var root = path.join(__dirname, '..');
+  var workerUrl = require('url').pathToFileURL(path.join(root, 'worker', 'index.mjs')).href;
+  var script = [
+    'import worker from ' + JSON.stringify(workerUrl) + ';',
+    'function b64url(bytes){let bin="";for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);return btoa(bin).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");}',
+    'async function gz(text){const cs=new CompressionStream("gzip");const w=cs.writable.getWriter();w.write(new TextEncoder().encode(text));w.close();return new Uint8Array(await new Response(cs.readable).arrayBuffer());}',
+    'const yaml="proxies:\\n  - {name: test, type: trojan}\\n";',
+    'const g="g"+b64url(await gz(yaml));',
+    'const r1=await worker.fetch(new Request("https://x.test/api/sub?c="+g));',
+    'if(r1.status!==200||(await r1.text())!==yaml) throw new Error("gzip roundtrip failed");',
+    'if(!/text\\/yaml/.test(r1.headers.get("content-type")||"")) throw new Error("bad content-type");',
+    'const p="p"+b64url(new TextEncoder().encode(yaml));',
+    'const r2=await worker.fetch(new Request("https://x.test/api/sub?c="+p));',
+    'if(r2.status!==200||(await r2.text())!==yaml) throw new Error("plain roundtrip failed");',
+    'if((await worker.fetch(new Request("https://x.test/api/sub?c=bad"))).status!==400) throw new Error("bad payload should 400");',
+    'if((await worker.fetch(new Request("https://x.test/api/sub",{method:"POST"}))).status!==405) throw new Error("POST should 405");',
+    'if((await worker.fetch(new Request("https://x.test/api/sub?c="+g,{method:"HEAD"}))).status!==200) throw new Error("HEAD should 200");',
+    'console.log("WORKER_OK");'
+  ].join('\n');
+  var out = cp.execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.ok(out.indexOf('WORKER_OK') !== -1, 'Worker 测试输出异常: ' + out);
 });
 
 // ---------------------------------------------------------------------------
@@ -752,6 +835,20 @@ test('综合.1 生成 YAML 含新分组/订阅且无重复策略组', function (
     var out = ((r.stdout || '') + (r.stderr || '')).trim();
     assert.strictEqual(r.status, 0, 'mihomo -t 失败:\n' + out);
     assert.ok(/test is successful/i.test(out), '输出异常:\n' + out);
+  });
+  test('综合.4 精简版 / 标准版模板生成的配置也通过 mihomo -t', function () {
+    ['lite', 'standard'].forEach(function (tpl) {
+      var st = buildState();
+      var res = Core.applyTemplate(st, tpl);
+      assert.strictEqual(res.ok, true, res.error);
+      var dir = makeTestDir();
+      var cfg = path.join(dir, 'config.yaml');
+      fs.writeFileSync(cfg, Core.generateFullYaml(st), 'utf8');
+      var r = cp.spawnSync(bin, ['-t', '-d', dir, '-f', cfg], { encoding: 'utf8' });
+      var out = ((r.stdout || '') + (r.stderr || '')).trim();
+      assert.strictEqual(r.status, 0, tpl + ' mihomo -t 失败:\n' + out);
+      assert.ok(/test is successful/i.test(out), tpl + ' 输出异常:\n' + out);
+    });
   });
 })();
 

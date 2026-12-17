@@ -10,10 +10,70 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<!-- 快捷模式：单页配置生成器 + 实时可视化预览（网页版默认界面） -->
+<div id="quick-app" class="quick-app" hidden>
+  <header class="quick-top">
+    <div class="quick-brand">
+      <span class="quick-logo" aria-hidden="true">⚡</span>
+      <span class="quick-title">配置生成器</span>
+    </div>
+    <div class="mode-switch" role="tablist">
+      <button type="button" id="quick-mode-quick" class="active"><span aria-hidden="true">⚡</span> 快捷模式</button>
+      <button type="button" id="quick-mode-adv"><span aria-hidden="true">⚙</span> 高级模式</button>
+    </div>
+    <button type="button" id="quick-settings-btn" class="quick-icon-btn" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6.4" stroke-width="4.6" stroke-dasharray="3.35 2.39"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
+  </header>
+  <div class="quick-layout">
+    <section class="quick-left">
+      <div id="quick-sources" class="quick-sources"></div>
+      <div class="quick-add-row">
+        <button type="button" id="quick-add-url"><span aria-hidden="true">＋</span> 添加订阅链接</button>
+        <button type="button" id="quick-add-paste"><span aria-hidden="true">＋</span> 粘贴节点</button>
+      </div>
+      <p id="quick-warn" class="quick-warn" hidden></p>
+      <div id="quick-status" class="quick-status"></div>
+      <h3 class="quick-section-title">选择模板</h3>
+      <div id="quick-templates" class="quick-templates"></div>
+      <button type="button" id="quick-generate-btn" class="primary quick-generate"><span aria-hidden="true">⚡</span> 生成配置</button>
+    </section>
+    <section class="quick-right">
+      <div class="quick-preview-head">
+        <h2>预览</h2>
+        <div class="seg-switch" role="tablist">
+          <button type="button" id="quick-view-visual" class="active">可视化</button>
+          <button type="button" id="quick-view-yaml">YAML</button>
+        </div>
+      </div>
+      <div id="quick-preview-visual">
+        <div class="quick-core">
+          <div class="quick-core-title">核心</div>
+          <div class="quick-stats" id="quick-stats"></div>
+        </div>
+        <div id="quick-groups" class="quick-groups"></div>
+        <div class="quick-nodes-card">
+          <div class="quick-nodes-head"><strong>节点列表</strong><span id="quick-node-count" class="hint"></span></div>
+          <div id="quick-node-list"></div>
+        </div>
+      </div>
+      <div id="quick-preview-yaml" hidden>
+        <pre id="quick-yaml" class="yaml quick-yaml"></pre>
+      </div>
+      <div class="quick-actions">
+        <button type="button" id="quick-download-btn" class="primary">下载配置</button>
+        <button type="button" id="quick-sublink-btn">生成订阅链接</button>
+      </div>
+      <p id="quick-action-msg" class="msg"></p>
+    </section>
+  </div>
+</div>
+
 <header>
   <div class="header-row">
     <h1>Clash YML 配置工具</h1>
-    <button id="settings-btn" type="button" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6.4" stroke-width="4.6" stroke-dasharray="3.35 2.39"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
+    <div class="header-actions">
+      <button id="mode-quick-from-adv" class="mode-jump" type="button"><span aria-hidden="true">⚡</span> 快捷模式</button>
+      <button id="settings-btn" type="button" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6.4" stroke-width="4.6" stroke-dasharray="3.35 2.39"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
+    </div>
   </div>
   <p class="sub">把 v2rayN 的单个节点和 Clash 订阅融合到一份配置里：单个节点与订阅统一管理、自由分组，导出完整 Clash / mihomo YAML；任意节点也能复制成分享链接，粘回 v2rayN 单独使用。本工具不含任何预置节点、订阅或分组，数据只保存在你自己的设备上。</p>
 </header>
@@ -282,6 +342,34 @@
     </div>
   </section>
 </main>
+
+<div id="quick-template-modal" class="modal-mask" hidden>
+  <div class="modal card quick-modal">
+    <div class="quick-modal-head"><h3>模板广场</h3><button type="button" id="quick-template-close" class="quick-x" aria-label="关闭">×</button></div>
+    <p class="hint">选择并应用广场中的配置模板；也可以把当前的分组/规则/设置保存为模板，模板只保存在本机。</p>
+    <div id="quick-template-builtins" class="quick-tpl-list"></div>
+    <h4>我的模板</h4>
+    <div id="quick-template-list"></div>
+    <div class="row">
+      <input id="quick-template-name" placeholder="模板名称（如：公司配置）">
+      <button type="button" id="quick-template-save">将当前配置保存为模板</button>
+    </div>
+    <p id="quick-template-msg" class="msg"></p>
+  </div>
+</div>
+
+<div id="quick-sub-modal" class="modal-mask" hidden>
+  <div class="modal card quick-modal">
+    <div class="quick-modal-head"><h3>订阅链接已生成</h3><button type="button" id="quick-sub-close" class="quick-x" aria-label="关闭">×</button></div>
+    <p class="hint">配置已压缩编码在链接里，服务器不保存任何数据；把它填进 Clash Verge / mihomo 的订阅地址即可导入。链接包含你的节点信息，请勿公开分享；节点变更后请重新生成。</p>
+    <input id="quick-sub-url" type="text" readonly>
+    <div class="row">
+      <button type="button" id="quick-sub-copy" class="primary">复制订阅链接</button>
+      <button type="button" id="quick-sub-close2">关闭</button>
+    </div>
+    <p id="quick-sub-msg" class="msg"></p>
+  </div>
+</div>
 
 <div id="update-modal" class="modal-mask" hidden>
   <div class="modal card">
