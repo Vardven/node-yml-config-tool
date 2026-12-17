@@ -20,15 +20,27 @@ if (pkg.version !== '24.13.3') {
 }
 const tplFile = path.join(path.dirname(pkgPath), 'templates', 'nsis', 'include', 'extractAppPackage.nsh');
 const marker = 'Call YmlCopyExtractedTree ; patched';
+const includeMarker = '; yml-include-details';
+const includeLine = '!include "${BUILD_RESOURCES_DIR}\\installer-details.nsh" ' + includeMarker;
 let src = fs.readFileSync(tplFile, 'utf8');
-if (src.indexOf(marker) !== -1) {
+let changed = false;
+if (src.indexOf(marker) === -1) {
+  const needle = '    CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR';
+  if (src.indexOf(needle) === -1) {
+    throw new Error('[patch-nsis] 未找到预期复制代码段（electron-builder 模板已变化）');
+  }
+  src = src.replace(needle, '    ' + marker + '（逐文件复制并实时输出明细）');
+  changed = true;
+}
+// portable 目标不会注入 nsis.include，因此模板自身也要 include 明细函数；
+// build/installer-details.nsh 已有 include guard，安装器重复 include 不会重复定义。
+if (src.indexOf(includeMarker) === -1) {
+  src = includeLine + '\n' + src;
+  changed = true;
+}
+if (!changed) {
   console.log('[patch-nsis] 已打补丁: include/extractAppPackage.nsh');
   process.exit(0);
 }
-const needle = '    CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR';
-if (src.indexOf(needle) === -1) {
-  throw new Error('[patch-nsis] 未找到预期复制代码段（electron-builder 模板已变化）');
-}
-src = src.replace(needle, '    ' + marker + '（逐文件复制并实时输出明细）');
 fs.writeFileSync(tplFile, src, 'utf8');
-console.log('[patch-nsis] 已打补丁: include/extractAppPackage.nsh');
+console.log('[patch-nsis] 已打补丁: include/extractAppPackage.nsh（含 portable 所需 include）');
