@@ -64,7 +64,8 @@
     "cap:open:android": "cap open android",
     "cap:sync": "cap sync",
     "serve": "npx --yes serve www -p 8080",
-    "start": "electron ."
+    "start": "electron .",
+    "test": "node tests/regression.test.js"
   },
   "version": "1.0.39"
 }

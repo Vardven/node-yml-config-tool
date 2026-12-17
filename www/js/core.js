@@ -61,6 +61,97 @@
     return { nodes: [], groups: [], subscriptions: [], rules: defaultRules(), rulesScheme: 'bettbox1', settings: {} };
   }
 
+  // 读取本地存储中的状态：损坏数据返回 issue 并另存备份，绝不静默清空原数据
+  function parseStoredState(raw) {
+    if (!raw) return { ok: true, state: emptyState(), empty: true };
+    try {
+      var s = JSON.parse(raw);
+      if (!s || !Array.isArray(s.nodes) || !Array.isArray(s.groups) || !Array.isArray(s.subscriptions)) {
+        return { ok: false, error: 'invalid state shape' };
+      }
+      return { ok: true, state: s };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  }
+  function loadStateFromStorage(storage, key) {
+    var raw = null;
+    try {
+      raw = storage.getItem(key);
+    } catch (e) {
+      return { state: emptyState(), issue: { kind: 'read', error: String((e && e.message) || e) } };
+    }
+    if (!raw) return { state: emptyState(), issue: null };
+    var parsed = parseStoredState(raw);
+    if (parsed.ok) return { state: parsed.state, issue: null };
+    var backupKey = '';
+    try {
+      backupKey = key + '.corrupt.' + Date.now();
+      storage.setItem(backupKey, raw);
+    } catch (e2) {
+      backupKey = '';
+    }
+    return { state: emptyState(), issue: { kind: 'corrupt', backupKey: backupKey, error: parsed.error } };
+  }
+
+  // 字段规范化：统一同一语义的字段名（兼容旧数据里的别名，避免导入/表单/导出之间丢字段）
+  function pickSni(d) {
+    d = d || {};
+    return String(d.servername || d.sni || '').trim();
+  }
+  function pickFingerprint(d) {
+    d = d || {};
+    return String(d.clientFingerprint || d.fingerprint || '').trim();
+  }
+  function pickServiceName(d) {
+    d = d || {};
+    return String(d.transportServiceName || d.serviceName || '').trim();
+  }
+  function pickXhttpMode(d) {
+    d = d || {};
+    return String(d.transportMode || d.xhttpMode || '').trim();
+  }
+  function pickCongestion(d) {
+    d = d || {};
+    return String(d.congestionController || d.congestionControl || '').trim();
+  }
+  function pickCipher(d) {
+    d = d || {};
+    return String(d.cipher || d.method || '').trim();
+  }
+  function alpnList(d) {
+    d = d || {};
+    var raw = d.alpn;
+    var arr = [];
+    if (Array.isArray(raw)) arr = raw.map(function (s) { return String(s); });
+    else if (typeof raw === 'string' && raw) arr = raw.split(',');
+    return arr.map(function (s) { return s.trim(); }).filter(function (s) { return s && s !== '[object Object]'; });
+  }
+  function normalizeDetails(d) {
+    if (!d || typeof d !== 'object') return d;
+    var sni = pickSni(d);
+    if (sni) d.servername = sni; else delete d.servername;
+    delete d.sni;
+    var fp = pickFingerprint(d);
+    if (fp) d.clientFingerprint = fp; else delete d.clientFingerprint;
+    delete d.fingerprint;
+    var svc = pickServiceName(d);
+    if (svc) d.transportServiceName = svc; else delete d.transportServiceName;
+    delete d.serviceName;
+    var xm = pickXhttpMode(d);
+    if (xm) d.transportMode = xm; else delete d.transportMode;
+    delete d.xhttpMode;
+    var cc = pickCongestion(d);
+    if (cc) d.congestionController = cc; else delete d.congestionController;
+    delete d.congestionControl;
+    if (d.alpn !== undefined) {
+      var al = alpnList(d);
+      if (al.length) d.alpn = al; else delete d.alpn;
+    }
+    if (d.network !== undefined && d.network !== null) d.network = String(d.network);
+    return d;
+  }
+
   // ---------------------------------------------------------------------------
   // 国家检测：备注 > 域名后缀；CDN 前置 / 纯 IP 一律「无法确定」，不猜
   // ---------------------------------------------------------------------------
@@ -151,6 +242,7 @@
   }
 
   function finishParse(node) {
+    if (node && node.details) normalizeDetails(node.details);
     var det = detectCountry({ remark: node.remark, server: node.server });
     node.suggestedLocation = det.location;
     node.locationSource = det.source;
@@ -214,7 +306,7 @@
     var security = q.get('security') || '';
     if (security === 'tls' || security === 'reality' || q.get('tls') === '1') details.tls = true;
     var sni = q.get('sni') || q.get('peer') || q.get('servername') || '';
-    if (sni) { details.servername = sni; details.sni = sni; }
+    if (sni) details.servername = sni;
     var fp = q.get('fp') || q.get('fingerprint') || '';
     if (fp) details.clientFingerprint = fp;
     var flow = q.get('flow') || '';
@@ -273,12 +365,10 @@
       network: json.net || 'tcp'
     };
     if (json.tls === 'tls' || json.tls === true) details.tls = true;
-    var sni = json.sni || json.host || '';
-    if (json.sni) details.servername = json.sni;
+    if (json.sni || json.host) details.servername = json.sni || json.host;
     if (json.host) details.transportHost = json.host;
     if (json.path) details.transportPath = json.path;
     if (json.fp) details.clientFingerprint = json.fp;
-    if (sni && !details.sni) details.sni = sni;
     return finishParse({
       type: 'vmess',
       server: json.add || '',
@@ -315,7 +405,7 @@
       type: 'ss',
       server: hp[1].replace(/^\[|\]$/g, ''),
       port: parseInt(hp[2], 10),
-      details: { method: method, cipher: method, password: password },
+      details: normalizeDetails({ method: method, cipher: method, password: password }),
       remark: remark
     });
   }
@@ -346,7 +436,7 @@
     if (node.type === 'vless' || node.type === 'vmess' || node.type === 'tuic') put('uuid', d.uuid);
     if (node.type === 'vmess') {
       lines.push('    alterId: ' + (d.alterId || 0));
-      put('cipher', d.cipher || 'auto');
+      put('cipher', pickCipher(d) || 'auto');
     }
     if (['trojan', 'hysteria2', 'anytls', 'ss'].indexOf(node.type) !== -1) put('password', d.password);
     if (node.type === 'ss') put('cipher', d.method || d.cipher);
@@ -354,12 +444,16 @@
 
     if (d.network && node.type !== 'hysteria2' && node.type !== 'anytls' && node.type !== 'ss') put('network', d.network);
     putBool('tls', d.tls);
-    if (d.servername) put('servername', d.servername);
-    else if (d.sni && ['vless', 'vmess'].indexOf(node.type) !== -1) put('servername', d.sni);
-    if (d.sni && ['trojan', 'hysteria2', 'tuic', 'anytls'].indexOf(node.type) !== -1) put('sni', d.sni);
+    var sni = pickSni(d);
+    if (sni && node.type !== 'ss') {
+      // vless/vmess 用 servername；trojan/hysteria2/tuic/anytls 用 sni（mihomo 对这几类认 sni）
+      put(['vless', 'vmess'].indexOf(node.type) !== -1 ? 'servername' : 'sni', sni);
+    }
     if (d.flow) put('flow', d.flow);
-    if (d.clientFingerprint) put('client-fingerprint', d.clientFingerprint);
-    if (d.alpn && d.alpn.length) lines.push('    alpn: [' + d.alpn.join(', ') + ']');
+    var fp = pickFingerprint(d);
+    if (fp) put('client-fingerprint', fp);
+    var alpn = alpnList(d);
+    if (alpn.length) lines.push('    alpn: [' + alpn.join(', ') + ']');
     putBool('skip-cert-verify', d.skipCertVerify);
 
     if (d.realityPublicKey) {
@@ -379,7 +473,8 @@
       }
     } else if (net === 'grpc') {
       lines.push('    grpc-opts:');
-      if (d.transportServiceName) lines.push('      grpc-service-name: ' + yamlScalar(d.transportServiceName));
+      var svc = pickServiceName(d);
+      if (svc) lines.push('      grpc-service-name: ' + yamlScalar(svc));
     } else if (net === 'h2') {
       lines.push('    h2-opts:');
       if (d.transportHost) lines.push('      host: [' + yamlScalar(d.transportHost) + ']');
@@ -388,11 +483,13 @@
       lines.push('    xhttp-opts:');
       if (d.transportPath) lines.push('      path: ' + yamlScalar(d.transportPath));
       if (d.transportHost) lines.push('      host: ' + yamlScalar(d.transportHost));
-      if (d.transportMode) lines.push('      mode: ' + yamlScalar(d.transportMode));
+      var xm = pickXhttpMode(d);
+      if (xm) lines.push('      mode: ' + yamlScalar(xm));
     }
 
     if (node.type === 'tuic') {
-      if (d.congestionController) put('congestion-controller', d.congestionController);
+      var cc = pickCongestion(d);
+      if (cc) put('congestion-controller', cc);
       if (d.udpRelayMode) put('udp-relay-mode', d.udpRelayMode);
     }
     if (node.type === 'hysteria2') {
@@ -529,10 +626,45 @@
     (state.subscriptions || []).forEach(function (s) {
       var name = String((s && s.name) || '').trim();
       if (!name || taken[name]) return;
+      if (!validateGroupName(name, '订阅名').ok) return;
       taken[name] = true;
       out.push(name);
     });
     return out;
+  }
+  // 保留名：内置策略组/服务组、mihomo 内置出站名；都不能用作自定义分组或订阅名
+  function isReservedGroupName(name) {
+    name = String(name == null ? '' : name).trim();
+    if (!name) return false;
+    if (name === ALL_GROUP) return true;
+    if (SERVICE_GROUPS.indexOf(name) !== -1) return true;
+    if (POLICY_GROUPS.some(function (p) { return p.name === name; })) return true;
+    if (['DIRECT', 'REJECT', 'PASS', 'GLOBAL', 'REJECT-DROP'].indexOf(name.toUpperCase()) !== -1) return true;
+    return false;
+  }
+  function validateGroupName(name, label) {
+    label = ct(label || '分组名');
+    name = String(name == null ? '' : name).trim();
+    if (!name) return { ok: false, error: ct('{0}不能为空', label) };
+    if (/[\x00-\x1f\x7f|,\[\]{}#:"'\\*&!>%@`?]/.test(name)) {
+      return { ok: false, error: ct('{0}不能包含 | , [ ] { } # : 引号 反斜杠 等 YAML 特殊字符', label) };
+    }
+    if (isReservedGroupName(name)) {
+      return { ok: false, error: ct('「{0}」是内置名称/保留名，不能用作{1}', name, label) };
+    }
+    return { ok: true, name: name };
+  }
+  function validateSubscriptionName(state, name, excludeId) {
+    var v = validateGroupName(name, '订阅名');
+    if (!v.ok) return v;
+    name = v.name;
+    if ((state.subscriptions || []).some(function (s) { return s.id !== excludeId && String(s.name || '').trim() === name; })) {
+      return { ok: false, error: ct('订阅名「{0}」已经存在', name) };
+    }
+    if (listGroups(state).some(function (g) { return g.name === name; })) {
+      return { ok: false, error: ct('已有同名分组「{0}」，订阅名不能与分组重名', name) };
+    }
+    return { ok: true, name: name };
   }
   // 规则可选目标：Bettbox 服务组 + 直接装节点的策略组 + 自定义分组 + 订阅分组 + DIRECT/REJECT
   function ruleTargets(state) {
@@ -593,23 +725,29 @@
   }
 
   function addGroup(state, name) {
-    name = String(name || '').trim();
-    if (!name) return { ok: false, error: ct('分组名不能为空') };
-    if (name.indexOf('|') !== -1) return { ok: false, error: ct('分组名不能包含「|」') };
+    var v = validateGroupName(name);
+    if (!v.ok) return v;
+    name = v.name;
     if (listGroups(state).some(function (g) { return g.name === name; })) return { ok: false, error: ct('分组「{0}」已经存在', name) };
+    if ((state.subscriptions || []).some(function (s) { return String(s.name || '').trim() === name; })) {
+      return { ok: false, error: ct('已有同名订阅「{0}」，不能用作分组名', name) };
+    }
     state.groups.push(name);
     return { ok: true };
   }
 
   function renameGroup(state, oldName, newName) {
     if (isPolicyGroup(oldName)) return { ok: false, error: ct('策略组不能重命名') };
-    newName = String(newName || '').trim();
-    if (!newName) return { ok: false, error: ct('新分组名不能为空') };
-    if (newName.indexOf('|') !== -1) return { ok: false, error: ct('分组名不能包含「|」') };
+    var v = validateGroupName(newName);
+    if (!v.ok) return v;
+    newName = v.name;
     var exists = listGroups(state).some(function (g) { return g.name === oldName; });
     if (!exists) return { ok: false, error: ct('分组「{0}」不存在', oldName) };
     if (newName !== oldName && listGroups(state).some(function (g) { return g.name === newName; })) {
       return { ok: false, error: ct('分组「{0}」已经存在', newName) };
+    }
+    if (newName !== oldName && (state.subscriptions || []).some(function (s) { return String(s.name || '').trim() === newName; })) {
+      return { ok: false, error: ct('已有同名订阅「{0}」，不能用作分组名', newName) };
     }
     var updated = 0;
     state.nodes.forEach(function (n) { if (n.groupName === oldName) { n.groupName = newName; updated++; } });
@@ -726,11 +864,65 @@
     if (!/^https?:\/\/\S+$/i.test(url)) return { ok: false, error: ct('不是有效的 http(s) 链接') };
     if (state.subscriptions.some(function (s) { return s.url === url; })) return { ok: false, error: ct('该订阅链接已经存在') };
     name = String(name || '').trim() || autoSubName(url);
-    if (state.subscriptions.some(function (s) { return s.name === name; })) return { ok: false, error: ct('订阅名「{0}」已经存在', name) };
+    var v = validateSubscriptionName(state, name);
+    if (!v.ok) return v;
+    name = v.name;
     var sub = { id: uid(), name: name, url: url };
     state.subscriptions.push(sub);
     return { ok: true, sub: sub };
   }
+
+  // ---------------------------------------------------------------------------
+  // 内网域名：公司/家庭内网域名走系统 DNS 解析，并跳过 fake-ip（设置页可填）
+  // 每项支持 hb.com（按 +.hb.com 处理，覆盖自身及子域名）、+.hb.com、*.hb.com
+  // ---------------------------------------------------------------------------
+  var INTRANET_DOMAIN_RE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+  function normalizeIntranetDomain(raw) {
+    var s = String(raw == null ? '' : raw).trim().toLowerCase();
+    if (!s) return { ok: false };
+    var prefix = '+.';
+    if (s.slice(0, 2) === '+.') { prefix = '+.'; s = s.slice(2); }
+    else if (s.slice(0, 2) === '*.') { prefix = '*.'; s = s.slice(2); }
+    else if (s.charAt(0) === '.') { s = s.slice(1); }
+    if (s.slice(-1) === '.') s = s.slice(0, -1);
+    if (!INTRANET_DOMAIN_RE.test(s)) return { ok: false };
+    var labels = s.split('.');
+    // 末段纯数字视为 IP（如 10.0.0.1），不接受
+    if (/^\d+$/.test(labels[labels.length - 1])) return { ok: false };
+    return { ok: true, value: prefix + s };
+  }
+  function parseIntranetDomains(input) {
+    var raw = Array.isArray(input) ? input : String(input == null ? '' : input).split(/[\s,;，；]+/);
+    var list = [], bad = [], seen = {};
+    raw.forEach(function (item) {
+      var s = String(item == null ? '' : item).trim();
+      if (!s) return;
+      var r = normalizeIntranetDomain(s);
+      if (!r.ok) { bad.push(s); return; }
+      if (seen[r.value]) return;
+      seen[r.value] = true;
+      list.push(r.value);
+    });
+    if (bad.length) return { ok: false, list: list, bad: bad, error: ct('内网域名格式不正确：{0}', bad.join('、')) };
+    return { ok: true, list: list, bad: [], error: '' };
+  }
+
+  // TUN 排除的局域网/内网网段（route-exclude-address）：
+  // RFC1918 私有地址 + CGNAT + 回环 + 链路本地 + 组播/保留 + IPv6 回环/ULA/链路本地/组播
+  var LAN_ROUTE_EXCLUDE = [
+    '10.0.0.0/8',
+    '100.64.0.0/10',
+    '127.0.0.0/8',
+    '169.254.0.0/16',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+    '224.0.0.0/4',
+    '240.0.0.0/4',
+    '::1/128',
+    'fc00::/7',
+    'fe80::/10',
+    'ff00::/8'
+  ];
 
   // ---------------------------------------------------------------------------
   // 完整 YAML 导出（通用模板 + 用户自己的节点与订阅）
@@ -790,23 +982,42 @@
     out.push('      ports: [443, 8443]');
     out.push('');
 
-    // tun
+    var settings = state.settings || {};
+
+    // tun（设置页开关：启用 TUN / 自动路由 / 严格路由 / 排除局域网；关闭时只输出 enable: false）
+    var tunEnable = settings.tunEnable !== false;
+    var tunAutoRoute = settings.tunAutoRoute !== false;
+    var tunStrictRoute = tunAutoRoute && settings.tunStrictRoute !== false;
     out.push('tun:');
-    out.push('  enable: true');
-    out.push('  stack: mixed');
-    out.push('  mtu: 9000');
-    out.push('  dns-hijack:');
-    out.push('    - "any:53"');
-    out.push('    - "tcp://any:53"');
-    out.push('  auto-route: true');
-    out.push('  auto-redirect: true');
-    out.push('  auto-detect-interface: true');
+    out.push('  enable: ' + tunEnable);
+    if (tunEnable) {
+      out.push('  stack: mixed');
+      out.push('  mtu: 9000');
+      out.push('  dns-hijack:');
+      out.push('    - "any:53"');
+      out.push('    - "tcp://any:53"');
+      out.push('  auto-route: ' + tunAutoRoute);
+      out.push('  auto-redirect: ' + tunAutoRoute);
+      out.push('  strict-route: ' + tunStrictRoute);
+      // 局域网/内网网段排除：这些目标地址不进入 TUN（route-exclude-address 需 auto-route 开启），
+      // 避免严格路由下局域网设备访问、mDNS/SSDP 发现、内网 DNS 等异常
+      if (tunAutoRoute && settings.tunBypassLan !== false) {
+        out.push('  route-exclude-address:');
+        LAN_ROUTE_EXCLUDE.forEach(function (cidr) {
+          out.push('    - ' + (cidr.indexOf(':') !== -1 ? '"' + cidr + '"' : cidr));
+        });
+      }
+      out.push('  auto-detect-interface: true');
+    }
     out.push('');
 
     // dns（方案在设置里切换，默认 Bettbox：按服务分家解析——国内域名直连
     // 解析、国外服务域名走各自的代理组解析、节点域名用国内 DoH 解析；
     // classic 为经典方案：国内 DoH 主解析 + 国外 fallback 按 geoip 兜底校验）
-    var dnsScheme = (state.settings && state.settings.dnsScheme === 'classic') ? 'classic' : 'bettbox';
+    // 内网域名（设置页可填）：在 nameserver-policy 里指向 system，并加入 fake-ip-filter
+    var dnsScheme = settings.dnsScheme === 'classic' ? 'classic' : 'bettbox';
+    var intranet = parseIntranetDomains(settings.intranetDomains || []).list;
+    var intranetPolicyLines = intranet.map(function (d) { return yamlQuote(d) + ': system'; });
     out.push('dns:');
     out.push('  enable: true');
     if (dnsScheme === 'bettbox') {
@@ -815,13 +1026,16 @@
       out.push('  cache-algorithm: arc');
       out.push('  default-nameserver: ["223.6.6.6#DIRECT", "119.29.29.29#DIRECT"]');
       out.push('  enhanced-mode: fake-ip');
-      out.push('  fake-ip-filter: ["*", rule-set:cn, rule-set:geolocation-cn, rule-set:microsoft_cn, rule-set:games_cn, rule-set:apple_cn, rule-set:nvidia_cn, rule-set:synology, rule-set:private, rule-set:fakeip_filter, rule-set:connectcheck, rule-set:googlefcm]');
+      var fakeFilter = ['"*"', 'rule-set:cn', 'rule-set:geolocation-cn', 'rule-set:microsoft_cn', 'rule-set:games_cn', 'rule-set:apple_cn', 'rule-set:nvidia_cn', 'rule-set:synology', 'rule-set:private', 'rule-set:fakeip_filter', 'rule-set:connectcheck', 'rule-set:googlefcm'];
+      intranet.forEach(function (d) { fakeFilter.push(yamlQuote(d)); });
+      out.push('  fake-ip-filter: [' + fakeFilter.join(', ') + ']');
       out.push('  fake-ip-range: 198.18.0.1/15');
       out.push('  fake-ip-range6: 2001:2::1/48');
       out.push('  nameserver: ["tcp://1.1.1.1#默认代理", "8.8.8.8#默认代理"]');
       out.push('  nameserver-policy:');
       out.push('    "*": system');
       out.push('    rule-set:private: system');
+      intranetPolicyLines.forEach(function (l) { out.push('    ' + l); });
       out.push('    rule-set:douyin: ["180.184.1.1#DIRECT", "180.184.2.2#DIRECT"]');
       [['ai', 'AI'], ['youtube', 'YouTube'], ['google', 'Google'], ['telegram', 'Telegram'], ['github', 'GitHub'], ['tiktok', 'TikTok'], ['twitter', 'Twitter'], ['meta', 'Meta'], ['netflix', 'Netflix'], ['cryptocurrency', 'Crypto']].forEach(function (pg) {
         out.push('    rule-set:' + pg[0] + ': ["tcp://1.1.1.1#' + pg[1] + '", "8.8.8.8#' + pg[1] + '"]');
@@ -840,6 +1054,11 @@
     out.push('    - 1.2.4.8');
     out.push('  enhanced-mode: fake-ip');
     out.push('  fake-ip-range: 198.18.0.1/16');
+    if (intranet.length) {
+      out.push('  fake-ip-filter: [' + intranet.map(yamlQuote).join(', ') + ']');
+      out.push('  nameserver-policy:');
+      intranetPolicyLines.forEach(function (l) { out.push('    ' + l); });
+    }
     out.push('  nameserver:');
     out.push('    - https://doh.pub/dns-query');
     out.push('    - https://223.5.5.5/dns-query');
@@ -1024,6 +1243,9 @@
   function buildShareLink(node) {
     var d = node.details || {};
     var name = buildNodeName(node);
+    var sni = pickSni(d);
+    var fp = pickFingerprint(d);
+    var alpn = alpnList(d);
     var q = [];
     function add(k, v) { if (v !== undefined && v !== null && v !== '') q.push(k + '=' + encodeURIComponent(v)); }
     var addr = node.server + ':' + node.port;
@@ -1033,48 +1255,48 @@
       if (d.encryption && d.encryption !== 'none') add('encryption', d.encryption);
       if (d.realityPublicKey) { add('security', 'reality'); add('pbk', d.realityPublicKey); add('sid', d.realityShortId); }
       else if (d.tls) add('security', 'tls');
-      add('sni', d.servername); add('fp', d.fingerprint);
-      if (d.alpn && d.alpn.length) add('alpn', d.alpn.join(','));
+      add('sni', sni); add('fp', fp);
+      if (alpn.length) add('alpn', alpn.join(','));
       var net = d.network || 'tcp';
       add('type', net);
       if (net === 'ws') { add('host', d.transportHost); add('path', d.transportPath); }
-      if (net === 'grpc') add('serviceName', d.serviceName);
-      if (net === 'xhttp') { add('path', d.transportPath); add('host', d.transportHost); add('mode', d.xhttpMode); }
+      if (net === 'grpc') add('serviceName', pickServiceName(d));
+      if (net === 'xhttp') { add('path', d.transportPath); add('host', d.transportHost); add('mode', pickXhttpMode(d)); }
       if (d.skipCertVerify) add('allowInsecure', '1');
       return 'vless://' + encodeURIComponent(d.uuid || '') + '@' + addr + (q.length ? '?' + q.join('&') : '') + frag;
     }
     if (node.type === 'vmess') {
-      var o = { v: '2', ps: name, add: node.server, port: String(node.port), id: d.uuid || '', aid: String(d.alterId || 0), scy: d.method || 'auto', net: d.network || 'tcp', type: 'none', host: d.transportHost || '', path: d.transportPath || '', tls: d.tls ? 'tls' : '', sni: d.servername || '', alpn: (d.alpn || []).join(','), fp: d.fingerprint || '' };
+      var o = { v: '2', ps: name, add: node.server, port: String(node.port), id: d.uuid || '', aid: String(d.alterId || 0), scy: pickCipher(d) || 'auto', net: d.network || 'tcp', type: 'none', host: d.transportHost || '', path: d.transportPath || '', tls: d.tls ? 'tls' : '', sni: sni, alpn: alpn.join(','), fp: fp };
       return 'vmess://' + b64encodeUtf8(JSON.stringify(o));
     }
     if (node.type === 'trojan') {
-      add('sni', d.servername); add('fp', d.fingerprint);
-      if (d.alpn && d.alpn.length) add('alpn', d.alpn.join(','));
+      add('sni', sni); add('fp', fp);
+      if (alpn.length) add('alpn', alpn.join(','));
       if (d.network && d.network !== 'tcp') { add('type', d.network); add('host', d.transportHost); add('path', d.transportPath); }
       if (d.skipCertVerify) add('allowInsecure', '1');
       return 'trojan://' + encodeURIComponent(d.password || '') + '@' + addr + (q.length ? '?' + q.join('&') : '') + frag;
     }
     if (node.type === 'ss') {
-      return 'ss://' + b64urlEncodeUtf8((d.method || '') + ':' + (d.password || '')) + '@' + addr + frag;
+      return 'ss://' + b64urlEncodeUtf8((d.method || d.cipher || '') + ':' + (d.password || '')) + '@' + addr + frag;
     }
     if (node.type === 'hysteria2') {
-      add('sni', d.servername);
+      add('sni', sni);
       if (d.skipCertVerify) add('insecure', '1');
       add('obfs', d.obfs); add('obfs-password', d.obfsPassword);
-      if (d.alpn && d.alpn.length) add('alpn', d.alpn.join(','));
+      if (alpn.length) add('alpn', alpn.join(','));
       return 'hysteria2://' + encodeURIComponent(d.password || '') + '@' + addr + (q.length ? '?' + q.join('&') : '') + frag;
     }
     if (node.type === 'tuic') {
-      add('sni', d.servername);
-      if (d.alpn && d.alpn.length) add('alpn', d.alpn.join(','));
-      add('congestion_control', d.congestionControl); add('udp_relay_mode', d.udpRelayMode);
+      add('sni', sni);
+      if (alpn.length) add('alpn', alpn.join(','));
+      add('congestion_control', pickCongestion(d)); add('udp_relay_mode', d.udpRelayMode);
       if (d.skipCertVerify) add('allow_insecure', '1');
       return 'tuic://' + encodeURIComponent(d.uuid || '') + ':' + encodeURIComponent(d.password || '') + '@' + addr + (q.length ? '?' + q.join('&') : '') + frag;
     }
     if (node.type === 'anytls') {
       if (d.skipCertVerify) add('insecure', '1');
-      add('sni', d.servername); add('fp', d.fingerprint);
-      if (d.alpn && d.alpn.length) add('alpn', d.alpn.join(','));
+      add('sni', sni); add('fp', fp);
+      if (alpn.length) add('alpn', alpn.join(','));
       return 'anytls://' + encodeURIComponent(d.password || '') + '@' + addr + (q.length ? '?' + q.join('&') : '') + frag;
     }
     throw new Error(ct('不支持的协议：{0}', node.type));
@@ -1161,6 +1383,13 @@
     var start = -1;
     for (var i = 0; i < lines.length; i++) { if (/^proxies\s*:/.test(lines[i])) { start = i; break; } }
     if (start === -1) return [];
+    function nextMeaningful(from) {
+      for (var k = from; k < lines.length; k++) {
+        if (!lines[k].trim() || /^\s*#/.test(lines[k])) continue;
+        return lines[k];
+      }
+      return null;
+    }
     var items = [];
     var cur = null, itemIndent = -1, pendingKey = null, pendingObj = null, pendingSubKey = null;
     function flush() { if (cur) items.push(cur); cur = null; pendingKey = null; pendingObj = null; pendingSubKey = null; }
@@ -1183,23 +1412,42 @@
       }
       if (!cur) continue;
       var listM = line.match(/^\s*-\s+(.*)$/);
-      if (listM && pendingKey && Array.isArray(cur[pendingKey])) { cur[pendingKey].push(parseFlowValue(listM[1])); continue; }
+      if (listM && pendingKey && Array.isArray(cur[pendingKey]) && !pendingObj) { cur[pendingKey].push(parseFlowValue(listM[1])); continue; }
       var kv = line.match(/^\s*([^:\s][^:]*):\s*(.*)$/);
       if (!kv) continue;
       var key = unquote(kv[1].trim()), val = kv[2].trim();
       if (pendingObj && indent > pendingObj.indent) {
-        if (val === '') { pendingObj.obj[key] = {}; pendingSubKey = key; pendingObj.subIndent = indent; }
-        else if (pendingSubKey && indent > pendingObj.subIndent) {
+        if (val === '') {
+          var nxt0 = nextMeaningful(j + 1);
+          var nInd0 = nxt0 ? nxt0.match(/^\s*/)[0].length : -1;
+          if (nxt0 && nInd0 > indent && /^\s*-\s+/.test(nxt0)) {
+            pendingObj.obj[key] = [];
+          } else {
+            pendingObj.obj[key] = {};
+            pendingSubKey = key;
+            pendingObj.subIndent = indent;
+          }
+        } else if (pendingSubKey && indent > pendingObj.subIndent) {
           if (typeof pendingObj.obj[pendingSubKey] !== 'object') pendingObj.obj[pendingSubKey] = {};
           pendingObj.obj[pendingSubKey][key] = parseFlowValue(val);
         } else { pendingObj.obj[key] = parseFlowValue(val); pendingSubKey = null; }
         continue;
       }
-      pendingObj = null; pendingSubKey = null;
-      if (val === '') { cur[key] = {}; pendingObj = { obj: cur[key], indent: indent, subIndent: -1 }; pendingKey = key; }
-      else if (val === '[]') { cur[key] = []; pendingKey = key; }
+      pendingObj = null; pendingKey = null; pendingSubKey = null;
+      if (val === '') {
+        var nxt = nextMeaningful(j + 1);
+        var nInd = nxt ? nxt.match(/^\s*/)[0].length : -1;
+        if (nxt && nInd > indent && /^\s*-\s+/.test(nxt)) {
+          // 块状列表，例如 alpn:\n  - h2\n  - http/1.1
+          cur[key] = [];
+          pendingKey = key;
+        } else {
+          cur[key] = {};
+          pendingObj = { obj: cur[key], indent: indent, subIndent: -1 };
+          pendingKey = key;
+        }
+      } else if (val === '[]') { cur[key] = []; pendingKey = key; }
       else { cur[key] = parseFlowValue(val); pendingKey = (val.charAt(0) === '[') ? key : null; }
-      if (Array.isArray(cur[key])) pendingKey = key;
     }
     flush();
     return items.map(clashItemToNode).filter(Boolean);
@@ -1209,41 +1457,57 @@
     var d = {};
     var name = String(it.name || '');
     if (it.uuid) d.uuid = String(it.uuid);
-    if (it.password !== undefined) d.password = String(it.password);
-    if (it.cipher) d.method = String(it.cipher);
-    if (it.network) d.network = String(it.network);
-    if (it.tls === true) d.tls = true;
+    if (it.password !== undefined && it.password !== null) d.password = String(it.password);
+    if (it.cipher) {
+      d.cipher = String(it.cipher);
+      if (String(it.type) === 'ss') d.method = d.cipher;
+    }
+    if (it.network !== undefined && it.network !== null && it.network !== '') d.network = String(it.network);
+    if (it.tls === true || it.tls === 'true') d.tls = true;
     if (it.servername) d.servername = String(it.servername);
     else if (it.sni) d.servername = String(it.sni);
-    if (it['client-fingerprint']) d.fingerprint = String(it['client-fingerprint']);
+    if (it['client-fingerprint']) d.clientFingerprint = String(it['client-fingerprint']);
     if (it.flow) d.flow = String(it.flow);
-    if (it.alpn) d.alpn = Array.isArray(it.alpn) ? it.alpn.map(String) : [String(it.alpn)];
-    if (it['skip-cert-verify'] === true) d.skipCertVerify = true;
+    if (it.alpn !== undefined && it.alpn !== null && it.alpn !== '') {
+      var al = Array.isArray(it.alpn) ? it.alpn.map(String) : (typeof it.alpn === 'string' ? it.alpn.split(',') : []);
+      al = al.map(function (s) { return s.trim(); }).filter(function (s) { return s && s !== '[object Object]'; });
+      if (al.length) d.alpn = al;
+    }
+    if (it['skip-cert-verify'] === true || it['skip-cert-verify'] === 'true') d.skipCertVerify = true;
     if (it.alterId !== undefined) d.alterId = Number(it.alterId) || 0;
-    var ro = it['reality-opts'] || {};
+    var ro = (it['reality-opts'] && typeof it['reality-opts'] === 'object') ? it['reality-opts'] : {};
     if (ro['public-key']) { d.security = 'reality'; d.realityPublicKey = String(ro['public-key']); }
     if (ro['short-id']) d.realityShortId = String(ro['short-id']);
     if (d.tls && !d.security) d.security = 'tls';
-    var ws = it['ws-opts'] || {};
+    var ws = (it['ws-opts'] && typeof it['ws-opts'] === 'object') ? it['ws-opts'] : {};
     if (ws.path) d.transportPath = String(ws.path);
-    if (ws.headers && (ws.headers.Host || ws.headers.host)) d.transportHost = String(ws.headers.Host || ws.headers.host);
-    var grpc = it['grpc-opts'] || {};
-    if (grpc['grpc-service-name']) d.serviceName = String(grpc['grpc-service-name']);
-    var xh = it['xhttp-opts'] || {};
+    if (ws.headers && typeof ws.headers === 'object' && (ws.headers.Host || ws.headers.host)) d.transportHost = String(ws.headers.Host || ws.headers.host);
+    var grpc = (it['grpc-opts'] && typeof it['grpc-opts'] === 'object') ? it['grpc-opts'] : {};
+    if (grpc['grpc-service-name']) d.transportServiceName = String(grpc['grpc-service-name']);
+    var xh = (it['xhttp-opts'] && typeof it['xhttp-opts'] === 'object') ? it['xhttp-opts'] : {};
     if (xh.path) d.transportPath = String(xh.path);
     if (xh.host) d.transportHost = String(xh.host);
-    if (xh.mode) d.xhttpMode = String(xh.mode);
+    if (xh.mode) d.transportMode = String(xh.mode);
     if (it.obfs) d.obfs = String(it.obfs);
-    if (it['obfs-password']) d.obfsPassword = String(it['obfs-password']);
-    if (it['congestion-controller']) d.congestionControl = String(it['congestion-controller']);
+    if (it['obfs-password'] !== undefined && it['obfs-password'] !== null) d.obfsPassword = String(it['obfs-password']);
+    if (it['congestion-controller']) d.congestionController = String(it['congestion-controller']);
     if (it['udp-relay-mode']) d.udpRelayMode = String(it['udp-relay-mode']);
-    return { rawName: name, type: String(it.type), server: String(it.server), port: Number(it.port) || 443, details: d };
+    return { rawName: name, type: String(it.type), server: String(it.server), port: Number(it.port) || 443, details: normalizeDetails(d) };
   }
 
   var Core = {
     uid: uid,
     isIp: isIp,
     emptyState: emptyState,
+    parseStoredState: parseStoredState,
+    loadStateFromStorage: loadStateFromStorage,
+    normalizeDetails: normalizeDetails,
+    validateGroupName: validateGroupName,
+    validateSubscriptionName: validateSubscriptionName,
+    isReservedGroupName: isReservedGroupName,
+    normalizeIntranetDomain: normalizeIntranetDomain,
+    parseIntranetDomains: parseIntranetDomains,
+    LAN_ROUTE_EXCLUDE: LAN_ROUTE_EXCLUDE,
     detectCountry: detectCountry,
     parseShareLink: parseShareLink,
     buildNodeName: buildNodeName,

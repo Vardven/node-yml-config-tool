@@ -214,6 +214,19 @@
       </label>
       <p class="hint">Bettbox 方案按服务分家解析：国内域名直连解析，国外服务域名走各自的代理组解析；经典方案先问国内 DNS，答回的 IP 不是中国 IP 时改用国外 DNS 重查。</p>
       <label class="check"><input type="checkbox" id="hosts-optimize"> 启用 hosts 优化（修复 Google Play 下载、钉死 DoH 服务器地址）</label>
+      <label>内网域名（每行一个，走系统 DNS 解析并跳过 fake-ip）
+        <textarea id="intranet-domains" rows="3" placeholder="hb.com&#10;+.corp.example.com"></textarea>
+      </label>
+      <p class="hint">填写公司/家庭内网使用的域名（如 hb.com 会按 +.hb.com 处理，覆盖其子域名），这些域名将用系统 DNS 解析且不使用 fake-ip；留空则不添加。</p>
+      <p id="intranet-msg" class="msg"></p>
+    </div>
+    <div class="card">
+      <h3>TUN 设置</h3>
+      <label class="check"><input type="checkbox" id="tun-enable"> 启用 TUN（虚拟网卡接管全局流量，需要管理员权限/服务模式）</label>
+      <label class="check"><input type="checkbox" id="tun-auto-route"> 自动路由（auto-route，自动接管系统默认路由）</label>
+      <label class="check"><input type="checkbox" id="tun-strict-route"> 严格路由（strict-route，防止流量绕过 TUN 造成泄漏）</label>
+      <label class="check"><input type="checkbox" id="tun-bypass-lan"> 排除局域网网段（route-exclude-address，局域网/内网地址直连不经过 TUN）</label>
+      <p class="hint">关闭 TUN 后仅系统代理生效；严格路由与局域网排除仅在自动路由开启时生效。局域网排除会写入 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、169.254.0.0/16、100.64.0.0/10、224.0.0.0/4、240.0.0.0/4 及 IPv6 回环/私有/链路本地/组播段，避免严格路由下访问局域网设备、mDNS/SSDP 发现或内网 DNS 异常。生成的配置会按这里的开关写入 tun 段。</p>
     </div>
     <div class="card">
       <h3>地区组设置</h3>

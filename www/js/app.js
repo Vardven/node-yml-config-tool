@@ -3,23 +3,19 @@
   'use strict';
   var Core = window.NodeYmlCore;
   var KEY = 'node-yml-config-tool-state-v1';
+  var loadIssue = null;
   var state = load();
   var editingNodeId = null;
   var revealSubs = {};
 
   function load() {
-    try {
-      var raw = localStorage.getItem(KEY);
-      if (raw) {
-        var s = JSON.parse(raw);
-        if (s && Array.isArray(s.nodes) && Array.isArray(s.groups) && Array.isArray(s.subscriptions)) {
-          return migrateState(s);
-        }
-      }
-    } catch (e) { /* 忽略损坏的本地数据 */ }
-    return Core.emptyState();
+    // 损坏数据由 Core 另存备份并返回 issue，绝不静默覆盖原数据
+    var res = Core.loadStateFromStorage(localStorage, KEY);
+    if (res.issue) { loadIssue = res.issue; return res.state; }
+    return migrateState(res.state);
   }
   function migrateState(s) {
+    (s.nodes || []).forEach(function (n) { if (n && n.details) Core.normalizeDetails(n.details); });
     // 旧版内置「默认」分组改为内置策略组「全部节点」
     s.groups = (s.groups || []).filter(function (g) { return g !== '默认' && g !== Core.ALL_GROUP; });
     s.nodes.forEach(function (n) { if (n.groupName === '默认') n.groupName = Core.ALL_GROUP; });
@@ -27,6 +23,13 @@
     // DNS 方案默认 Bettbox（设置里可切经典方案）；hosts 优化默认开
     if (s.settings.dnsScheme !== 'bettbox' && s.settings.dnsScheme !== 'classic') s.settings.dnsScheme = 'bettbox';
     if (typeof s.settings.hostsOptimize !== 'boolean') s.settings.hostsOptimize = true;
+    // 内网域名（走系统 DNS + 跳过 fake-ip）：统一规范化成数组，兼容手填/旧字符串
+    s.settings.intranetDomains = Core.parseIntranetDomains(s.settings.intranetDomains || []).list;
+    // TUN 开关默认全开；旧数据没有这些字段时补默认值
+    if (typeof s.settings.tunEnable !== 'boolean') s.settings.tunEnable = true;
+    if (typeof s.settings.tunAutoRoute !== 'boolean') s.settings.tunAutoRoute = true;
+    if (typeof s.settings.tunStrictRoute !== 'boolean') s.settings.tunStrictRoute = true;
+    if (typeof s.settings.tunBypassLan !== 'boolean') s.settings.tunBypassLan = true;
     // 地区组类型默认手动选择（select），另可选自动测速 / 故障转移
     if (['select', 'url-test', 'fallback'].indexOf(s.settings.regionGroupType) < 0) s.settings.regionGroupType = 'select';
     if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(); s.rulesScheme = 'bettbox1'; return s; }
@@ -366,7 +369,7 @@
     if (network) details.network = network;
     if ($('f-tls').checked) details.tls = true;
     var servername = $('f-servername').value.trim();
-    if (servername) { details.servername = servername; details.sni = servername; }
+    if (servername) details.servername = servername;
     var flow = $('f-flow').value.trim();
     if (flow) details.flow = flow;
     var fp = $('f-fp').value.trim();
@@ -411,14 +414,17 @@
     $('f-tls').checked = !!d.tls;
     $('f-servername').value = d.servername || d.sni || '';
     $('f-flow').value = d.flow || '';
-    $('f-fp').value = d.clientFingerprint || '';
+    $('f-fp').value = d.clientFingerprint || d.fingerprint || '';
     $('f-pbk').value = d.realityPublicKey || '';
     $('f-sid').value = d.realityShortId || '';
-    $('f-alpn').value = (d.alpn || []).join(',');
+    var alpnVal = d.alpn;
+    if (typeof alpnVal === 'string') alpnVal = alpnVal.split(',');
+    if (!Array.isArray(alpnVal)) alpnVal = [];
+    $('f-alpn').value = alpnVal.map(function (s) { return String(s).trim(); }).filter(function (s) { return s && s !== '[object Object]'; }).join(',');
     $('f-skip').checked = !!d.skipCertVerify;
     $('f-thost').value = d.transportHost || '';
     $('f-tpath').value = d.transportPath || '';
-    $('f-tmode').value = d.transportMode || '';
+    $('f-tmode').value = d.transportMode || d.xhttpMode || '';
   }
 
   function copyText(text) {
@@ -475,7 +481,11 @@
     var out = $('parse-msg');
     var node = collectNodeFromForm();
     if (!node.groupName) { msg(out, '请填分组名（可先到「分组」页新建，或直接输入新分组名）', false); return; }
-    if (node.groupName.indexOf('|') !== -1) { msg(out, '分组名不能包含「|」', false); return; }
+    if (node.groupName !== Core.ALL_GROUP) {
+      var gv = Core.validateGroupName(node.groupName);
+      if (!gv.ok) { msg(out, gv.error, false); return; }
+      node.groupName = gv.name;
+    }
     if (!node.location) { msg(out, '请填地点名（建议用国家/地区名，如 日本、美国）', false); return; }
     if (!node.server || !node.port) { msg(out, '请填服务器地址和端口', false); return; }
     if (editingNodeId) {
@@ -710,10 +720,9 @@
       }
       if (btn.dataset.sact === 'cancel') { renderSubs(); applyI18n(); return; }
       if (btn.dataset.sact === 'save-name') {
-        var nn = card.querySelector('[data-field="name"]').value.trim();
-        if (!nn) { msg(out, '订阅名不能为空', false); return; }
-        if (state.subscriptions.some(function (s) { return s.id !== sub.id && s.name === nn; })) { msg(out, '订阅名已存在', false); return; }
-        sub.name = nn;
+        var sv = Core.validateSubscriptionName(state, card.querySelector('[data-field="name"]').value, sub.id);
+        if (!sv.ok) { msg(out, sv.error, false); return; }
+        sub.name = sv.name;
       } else if (btn.dataset.sact === 'save-url') {
         var nu = card.querySelector('[data-field="url"]').value.trim();
         if (!/^https?:\/\/\S+$/i.test(nu)) { msg(out, '不是有效的 http(s) 链接', false); return; }
@@ -745,7 +754,9 @@
         Core.parseClashProxies(res.yaml).forEach(function (it) {
           var parts = it.rawName.split('|');
           var g = target, loc = '';
-          if (parts.length >= 4 && parts[2] === it.server && Number(parts[3]) === it.port) { g = parts[0]; loc = parts[1]; }
+          var prefixOk = parts.length >= 4 && parts[2] === it.server && Number(parts[3]) === it.port &&
+            (parts[0] === Core.ALL_GROUP || Core.validateGroupName(parts[0]).ok);
+          if (prefixOk) { g = parts[0]; loc = parts[1]; }
           else { var det = Core.detectCountry({ remark: it.rawName, server: it.server }); loc = det && det.loc ? det.loc : ''; }
           cands.push({ type: it.type, server: it.server, port: it.port, details: it.details, groupName: g, location: loc });
         });
@@ -976,6 +987,46 @@
         save();
       });
     }
+    // 内网域名：每行一个，修改后校验并保存；格式不对时不保存并提示
+    var intranetInput = $('intranet-domains');
+    if (intranetInput) {
+      intranetInput.value = ((state.settings && state.settings.intranetDomains) || []).join('\n');
+      intranetInput.addEventListener('change', function () {
+        var r = Core.parseIntranetDomains(intranetInput.value);
+        if (!r.ok) { msg($('intranet-msg'), r.error, false); return; }
+        if (!state.settings) state.settings = {};
+        state.settings.intranetDomains = r.list;
+        save();
+        intranetInput.value = r.list.join('\n');
+        msg($('intranet-msg'), r.list.length ? t('已保存 {0} 条内网域名', r.list.length) : t('已清空内网域名'), true);
+      });
+    }
+    // TUN 开关：启用 / 自动路由 / 严格路由，改动立即保存并用于下次导出
+    function bindTunCheck(id, key) {
+      var el = $(id);
+      if (!el) return null;
+      el.checked = !state.settings || state.settings[key] !== false;
+      el.addEventListener('change', function () {
+        if (!state.settings) state.settings = {};
+        state.settings[key] = el.checked;
+        save();
+        syncTunDeps();
+      });
+      return el;
+    }
+    var tunEnableChk = bindTunCheck('tun-enable', 'tunEnable');
+    var tunAutoChk = bindTunCheck('tun-auto-route', 'tunAutoRoute');
+    var tunStrictChk = bindTunCheck('tun-strict-route', 'tunStrictRoute');
+    var tunBypassChk = bindTunCheck('tun-bypass-lan', 'tunBypassLan');
+    function syncTunDeps() {
+      // 关闭 TUN 时下级开关不生效，置灰；严格路由与局域网排除都依赖自动路由
+      var on = !tunEnableChk || tunEnableChk.checked;
+      var auto = on && (!tunAutoChk || tunAutoChk.checked);
+      if (tunAutoChk) tunAutoChk.disabled = !on;
+      if (tunStrictChk) tunStrictChk.disabled = !auto;
+      if (tunBypassChk) tunBypassChk.disabled = !auto;
+    }
+    syncTunDeps();
     // 地区组类型：手动选择 / 自动测速 / 故障转移，改动立即保存并用于下次导出
     var regionSel = $('region-group-type');
     if (regionSel) {
@@ -1212,9 +1263,19 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 
-  save(); // 落盘一次，确保旧数据迁移（默认 -> 全部节点）立即生效
+  // 仅在正常加载时回写（持久化旧数据迁移）；损坏数据已另存备份，绝不覆盖原存储
+  if (!loadIssue) save();
   bind();
   syncRuleType();
   renderAll();
+  if (loadIssue) {
+    if (loadIssue.kind === 'corrupt') {
+      toast(loadIssue.backupKey
+        ? t('本地数据读取失败，原数据已备份为「{0}」，当前以空列表启动', loadIssue.backupKey)
+        : t('本地数据读取失败，且原数据备份失败，当前以空列表启动'), false);
+    } else {
+      toast(t('无法读取本地存储，当前以空列表启动'), false);
+    }
+  }
   checkForUpdates(false);
 })();
