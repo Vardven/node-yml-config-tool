@@ -26,7 +26,7 @@
 
 ### 订阅管理
 
-- 添加订阅链接后，导出配置会为每条订阅生成 `proxy-providers`，节点自动进入「手动选择」与各地区组，并生成同名分组挂在「手动选择」下；订阅改名、换链接、删除时联动更新。
+- 添加订阅链接后，导出配置会为每条订阅生成 `proxy-providers`，节点自动进入「手动选择」与各地区组，并生成同名分组挂在「手动选择」下；订阅改名、换链接、删除时联动更新。订阅 `override` 只补充 `udp: true`，**不再强制关闭证书校验**（`skip-cert-verify`），节点证书校验默认开启，单节点仍按自身设置导出。
 - **解析订阅**：粘贴订阅链接直接拉取解析并列出候选节点，支持一键检测国家/地区，CDN 前置节点明确标注「出口国家不确定」并允许手动修改；Windows / Android 原生拉取不受跨域限制。
 - **导入订阅内容**：粘贴 Base64 内容自动解码（标准 / 无填充 / URL 安全字母表 / 双层编码均可），链接列表或 Clash YAML 均可解析导入，可逐个确认或一键全部添加。
 
@@ -39,15 +39,16 @@
 
 ### 分流规则
 
-- 内置 **40 条** Bettbox 默认规则（规则集 `appshubcc/bett-rules`）完全锁定，目标与顺序不可修改，防止误改。
+- 内置 **39 条** Bettbox 默认规则（规则集 `appshubcc/bett-rules`）完全锁定，目标与顺序不可修改，防止误改；原内置规则里排在 `MATCH` 之后、永不生效的一条死规则已移除。
 - 自定义规则类型支持 `RULE-SET` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` / `DOMAIN` / `IP-CIDR` / `GEOIP` / `MATCH`，目标可选任意策略组或自定义分组，支持命名（写入注释）、删除与 ↑↓ 调序。
+- `MATCH` 兜底规则之后的自定义规则不会生效：新增规则会自动插到 `MATCH` 之前；手动移到 `MATCH` 之后时页面给出提示，导出 YAML 时自动截断到 `MATCH` 为止（不写出死规则）。
 
 ### 配置导出与防泄漏
 
 - 一键生成完整 mihomo / Clash YAML：全局、sniffing、TUN、DNS、策略组、规则集；可复制或下载 `.yaml`。
 - **DNS 设置**：
   - **Bettbox 方案**（默认）：按服务分家解析，国内域名直连解析，国外服务域名走各自代理组；DoH（`223.5.5.5`、`doh.pub` 等）、fake-ip 与 `nameserver-policy` / `fake-ip-filter`。
-  - **经典方案**：国内主解析 + 国外兜底校验。
+  - **经典方案**：国内主解析 + 国外兜底校验，并做了防泄漏加固——仅监听 `127.0.0.1:53`、`default-nameserver` 与国内 `nameserver` 使用 IP 型 DoH（无明文 UDP 引导）、`fallback` 全部为加密 DNS 且经「默认代理」查询、节点/直连域名由国内 DoH 直连解析；`fake-ip-filter` 与 `nameserver-policy` 同样包含 LAN/私有域名及内网域名例外。
   - **hosts 优化**开关：修复 Google Play 下载、钉死 DoH 服务器地址。
   - **内网域名**：每行一个（如 `hb.com` 自动规范为 `+.hb.com`，覆盖自身及子域名），写入 `nameserver-policy: system` 并加入 `fake-ip-filter`；格式不合法时整批拒绝、不保存并给出提示。
 - **TUN 设置**：启用 TUN、自动路由（auto-route）、严格路由（strict-route）、排除局域网网段（route-exclude-address），默认全开并联动置灰。
@@ -63,6 +64,7 @@
 ### 软件内更新与安装体验
 
 - 桌面端应用内检查更新并下载安装包，**安装包保存到系统默认下载目录**（Windows 即「下载」文件夹，与浏览器下载一致），同一版本已下载且大小一致时跳过重复下载；更新日志保留在 `userData/updates/update.log`，不会往下载目录写日志；更新弹窗可直接打开安装包所在文件夹。
+- **更新包强制 SHA-256 校验**：桌面端安装包下载/复用前都与 GitHub Release 附件 `asset.digest`（`sha256:…`）比对，先写入 `.part`，校验通过才重命名并启动安装程序；`digest` 缺失/格式非法/哈希不匹配时拒绝启动并回退到 Releases 下载页。
 - **Windows 安装界面明细**：展开安装明细框，安装前列举被旧版卸载程序移除的旧版文件，新版释放后逐条列出写入的新版文件（相对路径 + 大小），并给出删除/写入数量与体积汇总及安装收尾信息。
 - 策略组默认选择：FCM 默认「默认代理」（避免 `mtalk.google.com` 直连被阻断导致通知不可用），Apple 默认「直连」，组内保留全部选项。
 
@@ -168,7 +170,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、TUN 开关与局域网排除、策略组默认项等 **29 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验等 **33 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供。
 
 ### 签名说明
@@ -192,8 +194,9 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 │   ├── manifest.webmanifest
 │   └── icon.svg
 ├── electron/
-│   ├── main.js                 # Electron 主进程：原生拉取、应用内更新下载
-│   └── preload.js
+│   ├── main.js                 # Electron 主进程：原生拉取、应用内更新下载/校验
+│   ├── preload.js
+│   └── update-verify.js        # 更新包 SHA-256 校验（digest 规范化与分块哈希）
 ├── plugins/
 │   ├── capacitor-save-as/      # 安卓系统另存为对话框
 │   └── capacitor-apptools/     # 安卓应用内更新（设备架构、安装器）
@@ -201,9 +204,10 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 │   ├── icon.png                # 应用图标
 │   └── installer-details.nsh   # Windows NSIS 安装/卸载逐文件明细
 ├── tests/
-│   └── regression.test.js      # 回归测试（29 项）
+│   └── regression.test.js      # 回归测试（33 项）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
+│   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）
 │   └── screenshots/            # 截图（演示数据）
 ├── .github/workflows/          # Windows / macOS / Android 云端构建发布
 ├── capacitor.config.json

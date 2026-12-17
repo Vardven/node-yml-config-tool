@@ -1,0 +1,62 @@
+# node-yml-config-tool v1.0.1 发布说明（待发布）
+
+> 拟发布日期：2026-12-17 · 目标基线：v1.0.0（本次为修复版本，不改变数据存储格式）
+
+本版本修复 v1.0.0「已知问题」中剩余的代码与配置缺陷：规则有效性、订阅证书校验、桌面端更新包完整性校验、经典 DNS 方案防泄漏。
+
+---
+
+## 修复内容
+
+### 1. 分流规则：`MATCH` 之后不再存在/导出死规则
+
+- 移除内置默认规则末尾排在 `MATCH` 之后、永不生效的 `NETWORK,UDP,REJECT`：默认规则由 40 条调整为 **39 条**，最后一条为 `MATCH,默认代理`。
+- 旧数据升级时自动清理带内置标记的该条死规则；用户自己添加的规则（包括同名规则）原样保留。
+- 新增自定义规则时自动插入到第一个 `MATCH` 之前；如果把规则手动移到 `MATCH` 之后，规则页会显示警告提示（7 种界面语言均已翻译）。
+- 导出 YAML 时自动截断到第一个 `MATCH`（含）为止，不再把永远不会匹配的规则写进配置。
+
+### 2. 订阅 `proxy-providers` 不再强制关闭证书校验
+
+- 订阅的 `override` 段不再写入 `skip-cert-verify: true`，仅保留 `udp: true`。
+- 订阅节点默认按客户端/节点的证书校验设置（默认校验）；单个节点自身设置的 `skipCertVerify` 仍按需导出，不影响手动添加节点的既有行为。
+
+### 3. 桌面端软件内更新：强制 SHA-256 校验
+
+- 新增 `electron/update-verify.js`：`normalizeDigest()` 只接受 `sha256:<64 位十六进制>`；`verifyFileDigest()` 分块计算文件 SHA-256 并比对。
+- 页面把 GitHub Release 附件的 `asset.digest` 传给主进程；`download-update` 在 digest 缺失/格式非法时直接拒绝；下载先写入 `.part`，校验通过后才重命名为正式安装包并启动安装。
+- 已存在的同名同大小安装包在复用前也会重新校验哈希；校验失败/缺失时不会启动安装程序，页面自动回退打开 Releases 下载页。
+- `update.log` 记录期望/实际哈希与校验结果；`preload.js` 与 `www/js/app.js` 同步传递 digest。
+
+### 4. 经典 DNS 方案防泄漏加固
+
+- **`listen`**：由 `0.0.0.0:53` 改为 `127.0.0.1:53`，不再对局域网暴露 DNS 服务。
+- **引导与主解析**：`default-nameserver` 与 `nameserver` 全部改为 IP 型 DoH（`https://223.5.5.5/dns-query#DIRECT`、`https://1.12.12.12/dns-query#DIRECT`），不再出现明文 UDP 引导；`223.5.5.5`/`1.12.12.12` 的 TLS/DoH 端点已在本机联网验证可用。
+- **国外兜底**：`fallback` 仅保留加密 DNS（Cloudflare DoH、Google DoT，均经 `#默认代理` 查询），移除了明文 `8.8.8.8`、`8.8.4.4` 与直连的 `tls://1.0.0.1:853` / `tls://dns.google:853`。
+- **节点与直连域名解析**：新增 `proxy-server-nameserver`、`direct-nameserver`（均为国内 IP 型 DoH 直连）与 `direct-nameserver-follow-policy: true`，避免节点域名与直连域名解析走国外 DNS 或产生回环。
+- **隐私例外**：`nameserver-policy` 补齐 `"*": system`、`rule-set:private: system` 与用户填写的内网域名；`fake-ip-filter` 与 Bettbox 方案共用完整列表（含 LAN/私有域名、服务域名与用户内网域名）。
+- 两种 DNS 方案均输出 `cn`、`fakeip_filter`、`connectcheck` 规则集供引用，保证经典方案配置可直接通过 `mihomo -t` 校验。
+
+---
+
+## 升级与兼容性
+
+- 旧数据自动迁移：无需手动清理；本地存储键名、节点/订阅/分组/备份格式不变。
+- **行为变化**：
+  - 之前把自定义规则放在 `MATCH` 之后的用户，导出时会自动忽略这些规则（页面有明确警告，可手动上移到 `MATCH` 之前恢复生效）；
+  - 订阅节点不再被强制跳过证书校验；若某订阅节点使用自签证书导致连接失败，请单独调整该节点/订阅配置，而不是全局强制跳过校验；
+  - 软件内更新需要 GitHub Release 附件带 `digest` 字段（当前 GitHub API 已返回 `sha256:…`）；若缺失则回退浏览器下载安装包；
+  - 经典 DNS 方案生成的配置结构变化较大，如使用自定义防火墙/脚本依赖旧字段（`listen: 0.0.0.0:53` 等）需留意。
+
+## 回归测试
+
+`npm test`：**33 项全部通过**（含 `mihomo -t` 综合校验 3 项）：
+- 新增 10.1–10.4：SHA-256 校验模块、digest 传递与强制校验链路、MATCH 死规则（默认 39 条/生成截断/计数）、订阅不再强制 `skip-cert-verify`；
+- 重写 6.3：经典 DNS 防泄漏结构与无明文服务器检查；
+- 综合.3（关闭 TUN + 关闭 hosts + 经典方案 + 内网域名）通过 `mihomo -t` 校验。
+
+## 版本控制
+
+- 本修复通过独立分支 `fix/remaining-audit-issues` 提交，经 Pull Request 代码审计后合并至 `main`；`v1.0.1` 标签仅在确认发布后创建并自动触发三端构建。
+- 版本号遵循 SemVer，本版本为 `PATCH` 级修复（不改变对外数据格式与主要交互，除上述明确列出的行为修正）。
+
+[1.0.1]: https://github.com/Vardven/node-yml-config-tool/releases/tag/v1.0.1

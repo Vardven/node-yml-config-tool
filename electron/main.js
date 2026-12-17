@@ -3,6 +3,7 @@ const { app, BrowserWindow, Menu, shell, ipcMain, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { normalizeDigest, verifyFileDigest } = require('./update-verify');
 
 // 页面「解析订阅」拉取订阅链接用：主进程发请求不受浏览器跨域限制，也能带 User-Agent
 ipcMain.handle('fetch-text', async (event, url, headers) => {
@@ -14,9 +15,9 @@ ipcMain.handle('fetch-text', async (event, url, headers) => {
 // ---------------------------------------------------------------------------
 // 软件内更新：下载新版安装包并打开安装程序（exe 打开后退出本应用让安装继续）。
 // 安装包保存到系统默认下载目录（app.getPath('downloads')，与浏览器下载位置一致）：
-// 同名且大小一致的文件已存在时跳过重复下载、直接安装。下载与启动日志仍写
-// userData/updates/update.log，不往下载目录里放日志；更新出问题时能查到卡在
-// 哪一步，而不是像旧版那样静默失败、无迹可寻。
+// 同名、大小一致且 SHA-256 与发布页 asset.digest 一致的已存在文件跳过重复下载；
+// 下载先写 .part，校验通过后才改名为正式文件并启动安装，缺失/不匹配的 digest
+// 一律拒绝启动安装（由页面回退到 Releases 下载页）；日志写 userData/updates/update.log。
 // ---------------------------------------------------------------------------
 function downloadsDir() {
   let dir;
@@ -33,19 +34,23 @@ function updateLogDir() {
 function updateLog(line) {
   try { fs.appendFileSync(path.join(updateLogDir(), 'update.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) {}
 }
-function downloadedFile(filename, size) {
+function downloadedFile(filename, size, digest) {
   const safe = path.basename(String(filename || ''));
-  if (!safe || !(Number(size) > 0)) return null;
+  const expected = normalizeDigest(digest);
+  if (!safe || !(Number(size) > 0) || !expected) return null;
   const dest = path.join(downloadsDir(), safe);
   try {
     const st = fs.statSync(dest);
-    if (st.isFile() && st.size === Number(size)) return dest;
+    if (!st.isFile() || st.size !== Number(size)) return null;
+    const v = verifyFileDigest(dest, digest);
+    if (v.ok) return dest;
+    updateLog('existing file sha256 mismatch ' + safe + ' expected=' + v.expected + ' actual=' + v.actual);
   } catch (e) {}
   return null;
 }
 
-ipcMain.handle('update-downloaded', async (event, filename, size) => {
-  return { downloaded: !!downloadedFile(filename, size), dir: downloadsDir() };
+ipcMain.handle('update-downloaded', async (event, filename, size, digest) => {
+  return { downloaded: !!downloadedFile(filename, size, digest), dir: downloadsDir() };
 });
 
 ipcMain.handle('open-update-folder', async () => {
@@ -53,31 +58,52 @@ ipcMain.handle('open-update-folder', async () => {
   return { ok: true };
 });
 
-ipcMain.handle('download-update', async (event, url, filename, size) => {
+ipcMain.handle('download-update', async (event, url, filename, size, digest) => {
   const safe = path.basename(String(filename || 'update.bin'));
+  const expected = normalizeDigest(digest);
+  if (!expected) {
+    updateLog('update rejected: missing or invalid sha256 digest for ' + safe);
+    throw new Error('missing or invalid sha256 digest');
+  }
   const dest = path.join(downloadsDir(), safe);
+  const part = dest + '.part';
   let reused = false;
-  if (downloadedFile(safe, size)) {
+  if (downloadedFile(safe, size, digest)) {
     reused = true;
-    updateLog('reuse existing ' + safe + ' (' + Number(size) + ' bytes), skip download');
+    updateLog('reuse existing ' + safe + ' (sha256 verified, ' + Number(size) + ' bytes), skip download');
     event.sender.send('update-progress', 100);
   } else {
-    updateLog('download start ' + safe);
+    updateLog('download start ' + safe + ' (expect sha256:' + expected + ')');
     const res = await net.fetch(String(url));
     if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
     const total = Number(res.headers.get('content-length') || 0);
-    const file = fs.createWriteStream(dest);
+    try { fs.unlinkSync(part); } catch (e) {}
+    const file = fs.createWriteStream(part);
     const reader = res.body.getReader();
     let got = 0;
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      got += chunk.value.length;
-      file.write(Buffer.from(chunk.value));
-      event.sender.send('update-progress', total > 0 ? Math.floor((got / total) * 100) : -1);
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        got += chunk.value.length;
+        file.write(Buffer.from(chunk.value));
+        event.sender.send('update-progress', total > 0 ? Math.floor((got / total) * 100) : -1);
+      }
+    } catch (e) {
+      file.destroy();
+      try { fs.unlinkSync(part); } catch (e2) {}
+      throw e;
     }
     await new Promise((resolve, reject) => { file.end((err) => (err ? reject(err) : resolve())); });
-    updateLog('download done ' + safe + ' (' + got + ' bytes)');
+    const verified = verifyFileDigest(part, digest);
+    if (!verified.ok) {
+      try { fs.unlinkSync(part); } catch (e) {}
+      updateLog('download sha256 mismatch ' + safe + ' expected=' + verified.expected + ' actual=' + verified.actual);
+      throw new Error('update sha256 mismatch');
+    }
+    try { fs.unlinkSync(dest); } catch (e) {}
+    fs.renameSync(part, dest);
+    updateLog('download done ' + safe + ' (' + got + ' bytes), sha256 verified');
   }
   if (process.platform === 'win32' && safe.endsWith('.exe')) {
     // 启动安装程序后本应用稍候退出：安装程序要替换本应用的文件，

@@ -70,6 +70,9 @@
       s.rules = freshRules.concat(kept, tailRules);
       s.rulesScheme = 'bettbox1';
     }
+    // 旧版内置规则里 MATCH 之后的 NETWORK,UDP,REJECT 是永不生效的死规则：升级时清理，
+    // 只清理带 builtin 标记的旧内置项，用户自己添加的同规则保留不动
+    if (s.rulesScheme === 'bettbox1') s.rules = Core.stripRetiredBuiltinRules(s.rules);
     // 内置（默认）规则完全锁定：每次加载都按类型+值与出厂默认对齐——
     // 目标/no-resolve 被旧版本改过的强制改回，缺失的默认规则按规范位置补回；
     // 用户自加规则（匹配不上默认签名的）原样保留，位置与名称不动。
@@ -341,6 +344,17 @@
       return '<div class="rule-row">' + nameInput + '<span class="rule-text">' + esc(ruleText(r)) + '</span>' +
         targetHtml + acts + '</div>';
     }).join('');
+    var warn = $('rule-warn');
+    if (warn) {
+      var after = Core.countRulesAfterMatch(state.rules);
+      if (after > 0) {
+        warn.textContent = t('MATCH 之后有 {0} 条规则不会生效，请用 ↑ 移到 MATCH 之前（导出时会自动忽略 MATCH 之后的规则）', after);
+        warn.style.display = '';
+      } else {
+        warn.textContent = '';
+        warn.style.display = 'none';
+      }
+    }
     $('rule-provider').innerHTML = Core.RULE_PROVIDERS.map(function (p) { return '<option value="' + esc(p) + '">' + esc(p) + '</option>'; }).join('');
     var cur = $('rule-target').value;
     $('rule-target').innerHTML = targets.map(function (tg) { return '<option value="' + esc(tg) + '">' + esc(tg) + '</option>'; }).join('');
@@ -556,7 +570,11 @@
       var ty = $('rule-type').value;
       var payload = ty === 'RULE-SET' ? $('rule-provider').value : $('rule-payload').value.trim();
       if (ty !== 'MATCH' && !payload) { msg($('rule-msg'), t('请输入规则值'), false); return; }
-      state.rules.push({ type: ty, payload: ty === 'MATCH' ? '' : payload, target: $('rule-target').value, noResolve: $('rule-noresolve').checked && ty !== 'MATCH', builtin: false, name: $('rule-name').value.trim() });
+      var newRule = { type: ty, payload: ty === 'MATCH' ? '' : payload, target: $('rule-target').value, noResolve: $('rule-noresolve').checked && ty !== 'MATCH', builtin: false, name: $('rule-name').value.trim() };
+      // 有 MATCH 兜底规则时新规则插到它前面（MATCH 之后的规则不会生效）
+      var matchIdx = -1;
+      for (var ri = 0; ri < state.rules.length; ri++) { if (state.rules[ri].type === 'MATCH') { matchIdx = ri; break; } }
+      if (matchIdx === -1) state.rules.push(newRule); else state.rules.splice(matchIdx, 0, newRule);
       $('rule-payload').value = '';
       $('rule-name').value = '';
       save(); renderRules(); applyI18n();
@@ -1101,7 +1119,7 @@
           if (folderBtn) folderBtn.hidden = !window.nativeOpenUpdateFolder;
           var dAsset = pickDesktopAsset();
           if (dAsset && window.nativeUpdateDownloaded) {
-            window.nativeUpdateDownloaded(dAsset.name, dAsset.size).then(function (st) {
+            window.nativeUpdateDownloaded(dAsset.name, dAsset.size, dAsset.digest).then(function (st) {
               if (st && st.downloaded && !$('update-modal').hidden) nowBtn.textContent = t('立即安装');
             }).catch(function () {});
           }
@@ -1160,7 +1178,7 @@
         if (window.onUpdateProgress) window.onUpdateProgress(function (pct) {
           if (pct >= 0) setDesc(t('正在下载更新…{0}%', pct));
         });
-        window.nativeUpdate(asset.browser_download_url, asset.name, asset.size).then(function (res) {
+        window.nativeUpdate(asset.browser_download_url, asset.name, asset.size, asset.digest).then(function (res) {
           updating = false;
           $('update-now-btn').disabled = false;
           setDesc(res && res.reused ? t('安装包已下载，正在打开安装程序…') : t('下载完成，正在打开安装程序…'));
