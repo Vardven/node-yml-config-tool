@@ -352,13 +352,32 @@ test('6.2 bettbox 方案：内网域名进 nameserver-policy=system 且加入 fa
   var y0 = Core.generateFullYaml(Core.emptyState());
   assert.ok(y0.indexOf('rule-set:googlefcm]') !== -1, '未填内网域名时 fake-ip-filter 应保持原样');
 });
-test('6.3 classic 方案：填了内网域名才输出 nameserver-policy/fake-ip-filter 例外', function () {
+test('6.3 classic 方案：防泄漏 DNS（仅回环监听、IP 型 DoH 引导、fallback 全加密走默认代理、内网域名例外）', function () {
   var st = Core.emptyState();
   st.settings = { dnsScheme: 'classic', intranetDomains: ['+.hb.com'] };
   var y = Core.generateFullYaml(st);
-  mustInclude(y, '  fake-ip-filter: ["+.hb.com"]\n  nameserver-policy:\n    "+.hb.com": system\n  nameserver:\n');
+  var dnsStart = y.indexOf('dns:\n');
+  var dnsEnd = y.indexOf('\nhosts:', dnsStart);
+  var dns = y.slice(dnsStart, dnsEnd === -1 ? y.indexOf('\nproxies:', dnsStart) : dnsEnd);
+  mustInclude(dns, '  listen: 127.0.0.1:53\n');
+  assert.ok(dns.indexOf('listen: 0.0.0.0:53') === -1, '不应监听 0.0.0.0:53');
+  mustInclude(dns, '  default-nameserver: ["https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"]\n');
+  assert.ok(!/^\s+-\s+\d+\.\d+\.\d+\.\d+\s*$/m.test(dns), 'DNS 段不应含明文 UDP 服务器');
+  mustInclude(dns, '  fake-ip-filter: ["*", rule-set:cn,');
+  mustInclude(dns, '"+.hb.com"]\n');
+  mustInclude(dns, '  nameserver-policy:\n    "*": system\n    rule-set:private: system\n    "+.hb.com": system\n');
+  mustInclude(dns, '  nameserver: ["https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"]\n');
+  mustInclude(dns, '  proxy-server-nameserver: ["https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"]\n');
+  mustInclude(dns, '  direct-nameserver: ["https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"]\n');
+  mustInclude(dns, '  direct-nameserver-follow-policy: true\n');
+  mustInclude(dns, '  fallback: ["https://1.1.1.1/dns-query#默认代理", "https://1.0.0.1/dns-query#默认代理", "tls://8.8.8.8:853#默认代理", "tls://8.8.4.4:853#默认代理"]\n');
+  assert.ok(dns.indexOf('tls://dns.google') === -1, 'fallback 不应依赖域名 DNS');
+  // 不填内网域名也保持相同的防泄漏 DNS 结构（仅少了内网域名条目）
   var y0 = Core.generateFullYaml({ nodes: [], groups: [], subscriptions: [], rules: [], settings: { dnsScheme: 'classic' } });
-  assert.ok(y0.indexOf('nameserver-policy') === -1 && y0.indexOf('fake-ip-filter') === -1, '未填内网域名时 classic 不应多出 DNS 段');
+  var d0 = y0.slice(y0.indexOf('dns:\n'), y0.indexOf('\nhosts:', y0.indexOf('dns:\n')));
+  mustInclude(d0, '  listen: 127.0.0.1:53\n');
+  mustInclude(d0, '  nameserver-policy:\n    "*": system\n    rule-set:private: system\n');
+  assert.ok(d0.indexOf('+.hb.com') === -1);
 });
 
 // ---------------------------------------------------------------------------
@@ -432,6 +451,88 @@ test('9.1 更新安装包写入系统下载目录（getPath downloads），日�
   assert.ok(src.indexOf('shell.openPath(downloadsDir())') !== -1, '打开安装包文件夹应打开系统下载目录');
   assert.ok(src.indexOf("path.join(app.getPath('userData'), 'updates')") !== -1, 'update.log 仍应保存在 userData/updates');
   assert.ok(!/updatesDir\(/.test(src), '不应残留旧的 updatesDir() 引用');
+});
+
+// ---------------------------------------------------------------------------
+// 10) 剩余审计项：MATCH 死规则、订阅强制 skip-cert-verify、更新包 SHA-256 校验
+// ---------------------------------------------------------------------------
+test('10.1 更新包 SHA-256 校验模块：digest 规范化、匹配/不匹配/缺失/文件不存在', function () {
+  var uv = require(path.join(__dirname, '..', 'electron', 'update-verify.js'));
+  var crypto = require('crypto');
+  var h = crypto.createHash('sha256').update('hello update').digest('hex');
+  assert.strictEqual(uv.normalizeDigest('sha256:' + h.toUpperCase()), h);
+  assert.strictEqual(uv.normalizeDigest('sha256:' + h + ' extra'), '');
+  assert.strictEqual(uv.normalizeDigest('md5:abc'), '');
+  assert.strictEqual(uv.normalizeDigest(null), '');
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-verify-'));
+  var file = path.join(dir, 'pkg.bin');
+  fs.writeFileSync(file, 'hello update');
+  assert.strictEqual(uv.sha256File(file), h);
+  assert.strictEqual(uv.verifyFileDigest(file, 'sha256:' + h).ok, true);
+  var bad = uv.verifyFileDigest(file, 'sha256:' + new Array(65).join('0'));
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(bad.reason, 'mismatch');
+  assert.strictEqual(uv.verifyFileDigest(file, '').reason, 'invalid-digest');
+  assert.strictEqual(uv.verifyFileDigest(path.join(dir, 'missing.bin'), 'sha256:' + h).reason, 'read-error');
+  fs.unlinkSync(file);
+  fs.rmdirSync(dir);
+});
+test('10.2 更新下载链路强制传递并校验 digest，校验通过前不启动安装包', function () {
+  var src = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+  var preload = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.js'), 'utf8');
+  var app = fs.readFileSync(path.join(__dirname, '..', 'www', 'js', 'app.js'), 'utf8');
+  assert.ok(src.indexOf("require('./update-verify')") !== -1, 'main.js 应引入 update-verify');
+  assert.ok(src.indexOf('const expected = normalizeDigest(digest);') !== -1, 'main.js 应规范化并校验 digest');
+  assert.ok(src.indexOf("const part = dest + '.part';") !== -1, '下载应先写 .part 文件');
+  assert.ok(src.indexOf('verifyFileDigest(part, digest)') !== -1, '下载完成应校验 .part 的 SHA-256');
+  assert.ok(src.indexOf('fs.renameSync(part, dest)') !== -1, '校验通过后才重命名为正式文件名');
+  assert.ok(src.indexOf('missing or invalid sha256 digest') !== -1 && src.indexOf('update sha256 mismatch') !== -1);
+  assert.ok(src.indexOf('verifyFileDigest(dest, digest)') !== -1, '复用已有安装包前也应重新校验哈希');
+  assert.ok(/function \(url, filename, size, digest\)/.test(preload), 'preload nativeUpdate 应传递 digest');
+  assert.ok(/function \(filename, size, digest\)/.test(preload), 'preload nativeUpdateDownloaded 应传递 digest');
+  assert.ok(app.indexOf('asset.size, asset.digest') !== -1, '下载更新时页面应传入 asset.digest');
+  assert.ok(app.indexOf('dAsset.size, dAsset.digest') !== -1, '检查已下载时页面应传入 asset.digest');
+});
+test('10.3 MATCH 死规则：默认规则 MATCH 收尾、生成配置截断 MATCH 之后自定义规则', function () {
+  var defs = Core.defaultRules();
+  assert.strictEqual(defs.length, 39, '默认规则应为 39 条（移除原 MATCH 后的死规则）');
+  assert.strictEqual(defs[defs.length - 1].type, 'MATCH');
+  assert.strictEqual(Core.countRulesAfterMatch(defs), 0);
+  var rules = [
+    { type: 'DOMAIN', payload: 'before-match.example', target: 'DIRECT' },
+    { type: 'MATCH', payload: '', target: '默认代理' },
+    { type: 'DOMAIN', payload: 'dead-after-match.example', target: 'DIRECT', name: 'should-be-trimmed' }
+  ];
+  assert.strictEqual(Core.countRulesAfterMatch(rules), 1);
+  assert.strictEqual(Core.rulesForExport(rules).length, 2);
+  // 旧数据迁移只清理带 builtin 标记的旧内置死规则，用户自加的同签名规则保留
+  var cleaned = Core.stripRetiredBuiltinRules([
+    { type: 'NETWORK', payload: 'UDP', target: 'REJECT', builtin: true },
+    { type: 'NETWORK', payload: 'UDP', target: 'REJECT', builtin: false },
+    { type: 'MATCH', payload: '', target: '默认代理', builtin: true }
+  ]);
+  assert.strictEqual(cleaned.length, 2);
+  assert.strictEqual(cleaned[0].builtin, false);
+  assert.strictEqual(cleaned[1].type, 'MATCH');
+  var st = Core.emptyState();
+  st.rules = rules;
+  var y = Core.generateFullYaml(st);
+  assert.ok(y.indexOf('before-match.example') !== -1, 'MATCH 之前的用户规则应保留');
+  assert.ok(y.indexOf('dead-after-match.example') === -1, 'MATCH 之后的规则不应写入 YAML');
+  assert.ok(y.indexOf('should-be-trimmed') === -1, 'MATCH 之后规则的名称注释也不应写入');
+  mustInclude(y, '  - MATCH,默认代理\n');
+});
+test('10.4 订阅 proxy-providers 不再强制 skip-cert-verify；节点自身的 skipCertVerify 仍输出', function () {
+  var st = Core.emptyState();
+  Core.addSubscription(st, '我的订阅', 'https://sub.example.com/sub');
+  var y = Core.generateFullYaml(st);
+  var p = y.slice(y.indexOf('proxy-providers:'), y.indexOf('global-ua:'));
+  assert.ok(p.indexOf('skip-cert-verify') === -1, 'proxy-providers override 不应强制 skip-cert-verify');
+  mustInclude(p, '    override:\n      udp: true\n');
+  var st2 = Core.emptyState();
+  st2.nodes.push({ id: 'n1', groupName: '全部节点', location: '日本', server: 'example.com', port: 443, type: 'trojan', details: { password: 'p', servername: 'a.com', skipCertVerify: true } });
+  var y2 = Core.generateFullYaml(st2);
+  mustInclude(y2, '    skip-cert-verify: true\n');
 });
 
 // ---------------------------------------------------------------------------

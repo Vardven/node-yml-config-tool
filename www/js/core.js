@@ -610,9 +610,35 @@
       { type: 'RULE-SET', payload: 'twitter_ip', target: 'Twitter' },
       { type: 'RULE-SET', payload: 'facebook_ip', target: 'Meta' },
       { type: 'RULE-SET', payload: 'netflix_ip', target: 'Netflix' },
-      { type: 'MATCH', payload: '', target: '默认代理' },
-      { type: 'NETWORK', payload: 'UDP', target: 'REJECT' }
+      { type: 'MATCH', payload: '', target: '默认代理' }
     ].map(function (r) { r.builtin = true; return r; });
+  }
+  // MATCH 之后的自定义规则是死规则：生成 YAML 时截断到第一个 MATCH（含）为止，
+  // UI 用 countRulesAfterMatch() 提示用户把规则移到 MATCH 之前。
+  function countRulesAfterMatch(rules) {
+    var seen = false, n = 0;
+    (rules || []).forEach(function (r) {
+      if (!r) return;
+      if (seen) n++;
+      else if (r.type === 'MATCH') seen = true;
+    });
+    return n;
+  }
+  // 旧版内置规则中 MATCH 之后的 NETWORK,UDP,REJECT 是永不生效的死规则：
+  // 升级时只清理带 builtin 标记且签名完全一致的旧内置项，用户自加规则不动
+  function stripRetiredBuiltinRules(rules) {
+    return (rules || []).filter(function (r) {
+      return !(r && r.builtin === true && r.type === 'NETWORK' && String(r.payload || '') === 'UDP' && r.target === 'REJECT');
+    });
+  }
+  function rulesForExport(rules) {
+    var out = [];
+    (rules || []).forEach(function (r) {
+      if (!r) return;
+      if (out.length && out[out.length - 1].type === 'MATCH') return;
+      out.push(r);
+    });
+    return out;
   }
   // 订阅自动分组：每个订阅在导出的配置里生成一个同名分组（use 对应订阅），
   // 挂在「手动选择」下面。订阅名与内置组/自定义组重名时跳过，避免同名组冲突。
@@ -952,7 +978,6 @@
         out.push('    proxy: DIRECT');
         out.push('    url: ' + yamlQuote(s.url));
         out.push('    override:');
-        out.push('      skip-cert-verify: true');
         out.push('      udp: true');
       });
       out.push('');
@@ -1018,16 +1043,17 @@
     var dnsScheme = settings.dnsScheme === 'classic' ? 'classic' : 'bettbox';
     var intranet = parseIntranetDomains(settings.intranetDomains || []).list;
     var intranetPolicyLines = intranet.map(function (d) { return yamlQuote(d) + ': system'; });
+    var dohDirect = '["https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"]';
+    // fake-ip-filter 共用：私有/内网域名与服务域名不走 fake-ip，并追加用户填写的内网域名
+    var fakeFilter = ['"*"', 'rule-set:cn', 'rule-set:geolocation-cn', 'rule-set:microsoft_cn', 'rule-set:games_cn', 'rule-set:apple_cn', 'rule-set:nvidia_cn', 'rule-set:synology', 'rule-set:private', 'rule-set:fakeip_filter', 'rule-set:connectcheck', 'rule-set:googlefcm'];
+    intranet.forEach(function (d) { fakeFilter.push(yamlQuote(d)); });
     out.push('dns:');
     out.push('  enable: true');
     if (dnsScheme === 'bettbox') {
-      var dohDirect = '["https://223.5.5.5/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"]';
       out.push('  ipv6: true');
       out.push('  cache-algorithm: arc');
       out.push('  default-nameserver: ["223.6.6.6#DIRECT", "119.29.29.29#DIRECT"]');
       out.push('  enhanced-mode: fake-ip');
-      var fakeFilter = ['"*"', 'rule-set:cn', 'rule-set:geolocation-cn', 'rule-set:microsoft_cn', 'rule-set:games_cn', 'rule-set:apple_cn', 'rule-set:nvidia_cn', 'rule-set:synology', 'rule-set:private', 'rule-set:fakeip_filter', 'rule-set:connectcheck', 'rule-set:googlefcm'];
-      intranet.forEach(function (d) { fakeFilter.push(yamlQuote(d)); });
       out.push('  fake-ip-filter: [' + fakeFilter.join(', ') + ']');
       out.push('  fake-ip-range: 198.18.0.1/15');
       out.push('  fake-ip-range6: 2001:2::1/48');
@@ -1045,45 +1071,40 @@
       out.push('  direct-nameserver: ' + dohDirect);
       out.push('  direct-nameserver-follow-policy: true');
     } else {
-    out.push('  listen: 0.0.0.0:53');
-    out.push('  ipv6: false');
-    out.push('  default-nameserver:');
-    out.push('    - 180.76.76.76');
-    out.push('    - 119.29.29.29');
-    out.push('    - 223.5.5.5');
-    out.push('    - 1.2.4.8');
-    out.push('  enhanced-mode: fake-ip');
-    out.push('  fake-ip-range: 198.18.0.1/16');
-    if (intranet.length) {
-      out.push('  fake-ip-filter: [' + intranet.map(yamlQuote).join(', ') + ']');
+      // 经典方案：国内 DoH 主解析 + 国外加密 fallback 兜底校验。
+      // 防泄漏：只在本机回环监听、引导/国内/节点/直连解析全部走加密 DoH（DIRECT），
+      // 国外 fallback 全部加密且走默认代理，不再出现明文 UDP 或直连境外 DNS。
+      out.push('  listen: 127.0.0.1:53');
+      out.push('  ipv6: false');
+      out.push('  cache-algorithm: arc');
+      // default-nameserver 用 IP 型 DoH 做引导（无明文 UDP）
+      out.push('  default-nameserver: ' + dohDirect);
+      out.push('  enhanced-mode: fake-ip');
+      out.push('  fake-ip-filter: [' + fakeFilter.join(', ') + ']');
+      out.push('  fake-ip-range: 198.18.0.1/16');
       out.push('  nameserver-policy:');
+      out.push('    "*": system');
+      out.push('    rule-set:private: system');
       intranetPolicyLines.forEach(function (l) { out.push('    ' + l); });
-    }
-    out.push('  nameserver:');
-    out.push('    - https://doh.pub/dns-query');
-    out.push('    - https://223.5.5.5/dns-query');
-    out.push('    - https://dns.alidns.com/dns-query');
-    out.push('  fallback:');
-    out.push('    - https://1.1.1.1/dns-query');
-    out.push('    - https://1.0.0.1/dns-query');
-    out.push('    - 8.8.8.8');
-    out.push('    - 8.8.4.4');
-    out.push('    - tls://1.0.0.1:853');
-    out.push('    - tls://dns.google:853');
-    out.push('  fallback-filter:');
-    out.push('    geoip: true');
-    out.push('    geoip-code: CN');
-    out.push('    ipcidr:');
-    out.push('      - 0.0.0.0/8');
-    out.push('      - 10.0.0.0/8');
-    out.push('      - 100.64.0.0/10');
-    out.push('      - 127.0.0.0/8');
-    out.push('      - 169.254.0.0/16');
-    out.push('      - 172.16.0.0/12');
-    out.push('      - 192.168.0.0/16');
-    out.push('      - 198.18.0.0/15');
-    out.push('      - 224.0.0.0/4');
-    out.push('      - 240.0.0.0/4');
+      out.push('  nameserver: ' + dohDirect);
+      out.push('  proxy-server-nameserver: ' + dohDirect);
+      out.push('  direct-nameserver: ' + dohDirect);
+      out.push('  direct-nameserver-follow-policy: true');
+      out.push('  fallback: ["https://1.1.1.1/dns-query#默认代理", "https://1.0.0.1/dns-query#默认代理", "tls://8.8.8.8:853#默认代理", "tls://8.8.4.4:853#默认代理"]');
+      out.push('  fallback-filter:');
+      out.push('    geoip: true');
+      out.push('    geoip-code: CN');
+      out.push('    ipcidr:');
+      out.push('      - 0.0.0.0/8');
+      out.push('      - 10.0.0.0/8');
+      out.push('      - 100.64.0.0/10');
+      out.push('      - 127.0.0.0/8');
+      out.push('      - 169.254.0.0/16');
+      out.push('      - 172.16.0.0/12');
+      out.push('      - 192.168.0.0/16');
+      out.push('      - 198.18.0.0/15');
+      out.push('      - 224.0.0.0/4');
+      out.push('      - 240.0.0.0/4');
     }
     out.push('');
 
@@ -1165,9 +1186,11 @@
     out.push('  - {name: 其他节点, type: ' + regionType + ', include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + regionAuto + ', empty-fallback: REJECT}');
     out.push('');
 
-    // rules（用户自定义顺序与目标；为空时兜底 MATCH）
+    // rules（用户自定义顺序与目标；为空时兜底 MATCH；MATCH 之后的规则不会生效，
+    // 导出时按 mihomo 实际语义截断到第一个 MATCH，避免把死规则写进配置）
     out.push('rules:');
     var ruleList = (state.rules && state.rules.length) ? state.rules : [{ type: 'MATCH', payload: '', target: '默认代理' }];
+    ruleList = rulesForExport(ruleList);
     ruleList.forEach(function (r) {
       if (r.name) out.push('  # ' + String(r.name).replace(/[\r\n]+/g, ' '));
       if (r.type === 'MATCH') { out.push('  - MATCH,' + r.target); return; }
@@ -1218,13 +1241,12 @@
       ['facebook_ip', 'ipcidr', 'geoip/facebook.mrs'],
       ['netflix_ip', 'ipcidr', 'geoip/netflix.mrs']
     ];
-    if (dnsScheme === 'bettbox') {
-      // Bettbox 的 DNS 另引用这 4 个规则集（国内域名、抖音、fake-ip 豁免、连通性检查）
-      rpList.push(['cn', 'domain', 'geosite/cn.mrs']);
-      rpList.push(['douyin', 'domain', 'geosite/douyin.mrs']);
-      rpList.push(['fakeip_filter', 'domain', 'geosite/fakeip-filter.mrs']);
-      rpList.push(['connectcheck', 'domain', 'geosite/connectivity-check.mrs']);
-    }
+    // DNS fake-ip-filter / nameserver-policy 引用：cn、fakeip_filter、connectcheck
+    // 两种 DNS 方案都用到；douyin 仅 Bettbox 方案的策略组 DNS 策略使用
+    if (dnsScheme === 'bettbox') rpList.push(['douyin', 'domain', 'geosite/douyin.mrs']);
+    rpList.push(['cn', 'domain', 'geosite/cn.mrs']);
+    rpList.push(['fakeip_filter', 'domain', 'geosite/fakeip-filter.mrs']);
+    rpList.push(['connectcheck', 'domain', 'geosite/connectivity-check.mrs']);
     rpList.forEach(function (p) {
       out.push('  ' + p[0] + ': {type: http, behavior: ' + p[1] + ', format: mrs, interval: 86400, url: "' + rpBase + p[2] + '", path: ./ruleset/' + p[0] + '.mrs}');
     });
@@ -1534,6 +1556,9 @@
     policyGroupMembers: policyGroupMembers,
     subscriptionGroupNames: subscriptionGroupNames,
     defaultRules: defaultRules,
+    countRulesAfterMatch: countRulesAfterMatch,
+    rulesForExport: rulesForExport,
+    stripRetiredBuiltinRules: stripRetiredBuiltinRules,
     ruleTargets: ruleTargets,
     RULE_PROVIDERS: RULE_PROVIDERS
   };

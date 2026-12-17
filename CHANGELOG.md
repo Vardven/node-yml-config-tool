@@ -4,6 +4,16 @@
 
 > **版本整合说明**：自 `1.0.0` 起，此前 `1.0.x` 的逐项迭代版本统一整合为 `1.0.0` 正式基线，旧版本号与历史发布不再单独维护；后续所有变更均通过分支 + Pull Request 审计后合并，并只在发布时打新标签。
 
+## [Unreleased]
+
+修复 1.0.0 发布说明中列出的剩余审计问题：
+
+- **规则 `MATCH` 之后的死规则**：`defaultRules()` 移除原末尾永不生效的 `NETWORK,UDP,REJECT`（默认规则 40 → 39 条，最后一条为 `MATCH`）；旧数据加载时自动清理带 `builtin` 标记的该条死规则，用户自加规则不受影响；新增自定义规则自动插入第一个 `MATCH` 之前；若手动移到 `MATCH` 之后，页面显示警告，导出 YAML 时自动截断到 `MATCH` 为止（`Core.countRulesAfterMatch` / `Core.rulesForExport`）；7 种界面语言补充警告文案。
+- **订阅强制 `skip-cert-verify`**：`proxy-providers` 的 `override` 不再写入 `skip-cert-verify: true`（仅保留 `udp: true`），订阅节点默认校验证书；节点级 `skipCertVerify` 仍按需导出。
+- **桌面端更新包 SHA-256 校验**：新增 `electron/update-verify.js`，`download-update` / `update-downloaded` 强制接收并校验 Release 附件的 `asset.digest`（`sha256:<hex>`）；下载先写 `.part`，校验通过才重命名并启动安装程序；已存在的同名文件复用前重新计算哈希；`digest` 缺失/非法/不匹配一律拒绝启动并回退到 Releases 下载页；`preload.js`、`www/js/app.js` 同步传递 `asset.digest`，`update.log` 记录校验结果。
+- **经典 DNS 方案防泄漏加固**：`listen` 改为仅本机 `127.0.0.1:53`；`default-nameserver` 改为 IP 型 DoH（`223.5.5.5`、`1.12.12.12#DIRECT`），不再使用明文 UDP；`nameserver` 改为 IP 型 DoH 直连，`fallback` 全部为加密 DNS（DoH/DoT）并指定 `#默认代理`，不再包含明文 `8.8.8.8`/`8.8.4.4` 或直连境外 DNS；新增 `proxy-server-nameserver` / `direct-nameserver`（国内 DoH 直连）及 `direct-nameserver-follow-policy`；`nameserver-policy` 补 `"*": system` 与 `rule-set:private: system`，`fake-ip-filter` 补齐 LAN/私有/服务域名过滤；`cn` / `fakeip_filter` / `connectcheck` 规则集在两种 DNS 方案下均输出以供引用。
+- 回归测试新增 10.1–10.4（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验），并重写 6.3 经典 DNS 断言，共 **33 项**全部通过（含 `mihomo -t` 综合校验）。
+
 ## [1.0.0] — 2026-12-17
 
 ### 核心功能
