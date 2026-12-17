@@ -2,7 +2,7 @@
 
 本文件记录 node-yml-config-tool 的所有重要变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)。
 
-## [Unreleased] — 2026-12-17
+## [1.0.40] — 2026-12-17
 
 修复代码审计确认的 5 项缺陷，新增设置页的「内网域名」与「TUN 开关」（含 `strict-route`），并补充可重复执行的回归测试（`npm test`）。修复原则：**不丢用户已有数据、旧数据可自动迁移、导出的 YAML 能被 mihomo 直接校验通过**。
 
@@ -11,7 +11,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 基线提交 | `fab9cc4` |
-| 版本 | 1.0.39（未改版本号） |
+| 版本 | 1.0.40 |
 | 改动范围 | `www/js/core.js`、`www/js/app.js`、`www/index.html`、`www/js/i18n.js`、`README.md`、`package.json` 修改；新增 `tests/regression.test.js`、`CHANGELOG.md` |
 | 改动统计 | 6 个文件变更，+441 / −102 行；另新增 2 个文件 |
 
