@@ -570,6 +570,23 @@
     'apple_ip', 'steam_ip', 'tiktok_ip', 'twitter_ip', 'facebook_ip', 'netflix_ip'];
   var SERVICE_GROUPS = ['默认代理', 'AI', 'YouTube', 'FCM', 'Google', 'Telegram', 'GitHub', 'Microsoft',
     'Apple', 'Steam', 'TikTok', 'Twitter', 'Meta', 'Netflix', 'Crypto', 'AdBlock', '直连'];
+  // 14 个分流服务组的定义（导出 proxy-groups 与分组预览共用，保持顺序/直连选项/默认项一致）
+  var SERVICE_GROUP_DEFS = [
+    { name: 'AI', icon: 'common/Anthropic.svg', direct: false, defaultSelected: '美国' },
+    { name: 'YouTube', icon: 'common/YouTube.svg', direct: false, defaultSelected: '' },
+    { name: 'FCM', icon: 'common/FCM.svg', direct: true, defaultSelected: '默认代理' },
+    { name: 'Google', icon: 'common/Google.svg', direct: false, defaultSelected: '美国' },
+    { name: 'Telegram', icon: 'common/Telegram.svg', direct: false, defaultSelected: '' },
+    { name: 'GitHub', icon: 'common/GitHub.svg', direct: false, defaultSelected: '' },
+    { name: 'Microsoft', icon: 'common/Microsoft.svg', direct: true, defaultSelected: '' },
+    { name: 'Apple', icon: 'common/Apple.svg', direct: true, defaultSelected: '直连' },
+    { name: 'Steam', icon: 'common/Steam.svg', direct: true, defaultSelected: '' },
+    { name: 'TikTok', icon: 'common/TikTok.svg', direct: false, defaultSelected: '日本' },
+    { name: 'Twitter', icon: 'common/Twitter.svg', direct: false, defaultSelected: '' },
+    { name: 'Meta', icon: 'common/Meta.svg', direct: false, defaultSelected: '' },
+    { name: 'Netflix', icon: 'common/Netflix.svg', direct: false, defaultSelected: '' },
+    { name: 'Crypto', icon: 'common/Bitcoin.svg', direct: false, defaultSelected: '日本' }
+  ];
   function defaultRules() {
     return [
       { type: 'RULE-SET', payload: 'private', target: 'DIRECT' },
@@ -750,6 +767,116 @@
     return out;
   }
 
+  // ---------------------------------------------------------------------------
+  // 分流预览与顺序：分组顺序存 settings.groupOrder；节点顺序即 state.nodes 顺序
+  // （导出 proxies 按 state.nodes 输出，include-all/filter 分组也随之排序）
+  // ---------------------------------------------------------------------------
+  function canonicalGroupOrder(state) {
+    var out = ['默认代理', '手动选择'];
+    listGroups(state).forEach(function (g) { if (g.custom) out.push(g.name); });
+    subscriptionGroupNames(state).forEach(function (n) { out.push(n); });
+    SERVICE_GROUP_DEFS.forEach(function (s) { out.push(s.name); });
+    out.push('AdBlock', '直连');
+    REGION_NAMES.forEach(function (n) { out.push(n); });
+    out.push('其他节点');
+    return out;
+  }
+  function effectiveGroupOrder(state) {
+    var canonical = canonicalGroupOrder(state);
+    var saved = (state.settings && Array.isArray(state.settings.groupOrder)) ? state.settings.groupOrder : [];
+    var out = [];
+    saved.forEach(function (n) {
+      if (typeof n === 'string' && canonical.indexOf(n) !== -1 && out.indexOf(n) === -1) out.push(n);
+    });
+    canonical.forEach(function (n) { if (out.indexOf(n) === -1) out.push(n); });
+    return out;
+  }
+  function moveGroup(state, dragName, targetName, after) {
+    var order = effectiveGroupOrder(state);
+    if (order.indexOf(dragName) === -1) return { ok: false, error: ct('分组「{0}」不存在', dragName) };
+    if (order.indexOf(targetName) === -1) return { ok: false, error: ct('分组「{0}」不存在', targetName) };
+    if (dragName === targetName) return { ok: false, error: ct('目标分组与源分组相同') };
+    order.splice(order.indexOf(dragName), 1);
+    var ti = order.indexOf(targetName);
+    order.splice(after ? ti + 1 : ti, 0, dragName);
+    if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+    state.settings.groupOrder = order;
+    return { ok: true };
+  }
+  // 在分组成员子集内拖动排序：只重排这些成员在 state.nodes 中占用的位置，
+  // 不影响其它节点的位置；同时更新全局 proxies 顺序与所有按名称筛选的分组顺序
+  function reorderGroupNode(state, memberIds, dragId, targetId, after) {
+    var ids = [];
+    (memberIds || []).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id); });
+    if (ids.indexOf(dragId) === -1 || ids.indexOf(targetId) === -1) return { ok: false, error: ct('节点不在该分组中') };
+    if (dragId === targetId) return { ok: false, error: ct('目标节点与源节点相同') };
+    var next = ids.filter(function (id) { return id !== dragId; });
+    var ti = next.indexOf(targetId);
+    next.splice(after ? ti + 1 : ti, 0, dragId);
+    var memberSet = {};
+    ids.forEach(function (id) { memberSet[id] = true; });
+    var slots = [];
+    state.nodes.forEach(function (n, i) { if (memberSet[n.id]) slots.push(i); });
+    if (slots.length !== next.length) return { ok: false, error: ct('节点数据不一致') };
+    var byId = {};
+    state.nodes.forEach(function (n) { byId[n.id] = n; });
+    next.forEach(function (id, k) { state.nodes[slots[k]] = byId[id]; });
+    return { ok: true };
+  }
+  // 实时分组预览模型：按导出顺序返回每个策略组及其当前成员/选项
+  function previewGroups(state) {
+    var settings = state.settings || {};
+    var regionType = (settings.regionGroupType === 'url-test' || settings.regionGroupType === 'fallback') ? settings.regionGroupType : 'select';
+    var hasProviders = !!(state.subscriptions && state.subscriptions.length);
+    var providerNote = hasProviders ? ['订阅提供的节点由客户端自动筛选加入。'] : [];
+    var groups = [];
+    function nodeItems(list) {
+      return list.map(function (n) { return { id: n.id, name: buildNodeName(n), type: n.type || '' }; });
+    }
+    var customGroups = listGroups(state).filter(function (g) { return g.custom; }).map(function (g) { return g.name; });
+    var subGroups = subscriptionGroupNames(state);
+    groups.push({
+      name: '默认代理', kind: 'service', groupType: 'select', defaultSelected: '',
+      options: REGION_NAMES.concat(['其他节点', '手动选择']), nodes: [], nodeCount: 0, providerNotes: []
+    });
+    var manualNodes = nodeItems(policyGroupMembers(state, '手动选择'));
+    groups.push({
+      name: '手动选择', kind: 'manual', groupType: 'select', defaultSelected: '',
+      options: customGroups.concat(subGroups), nodes: manualNodes, nodeCount: manualNodes.length,
+      providerNotes: hasProviders ? ['订阅节点由 proxy-providers 提供，导出配置后在客户端加载。'] : []
+    });
+    customGroups.forEach(function (g) {
+      var prefix = g + '|';
+      var items = nodeItems(state.nodes.filter(function (n) { return buildNodeName(n).indexOf(prefix) === 0; }));
+      groups.push({ name: g, kind: 'custom', groupType: 'select', defaultSelected: '', options: [], nodes: items, nodeCount: items.length, providerNotes: providerNote });
+    });
+    subGroups.forEach(function (n) {
+      groups.push({ name: n, kind: 'subscription', groupType: 'select', defaultSelected: '', options: [], nodes: [], nodeCount: 0, providerNotes: [] });
+    });
+    var svcBase = ['默认代理', '手动选择'].concat(REGION_NAMES, ['其他节点']);
+    SERVICE_GROUP_DEFS.forEach(function (sv) {
+      var opts = svcBase.slice();
+      if (sv.direct) opts.push('直连');
+      groups.push({ name: sv.name, kind: 'service', groupType: 'select', defaultSelected: sv.defaultSelected || '', options: opts, nodes: [], nodeCount: 0, providerNotes: [] });
+    });
+    groups.push({ name: 'AdBlock', kind: 'service', groupType: 'select', defaultSelected: '', options: ['REJECT', 'PASS', '直连', '默认代理'], nodes: [], nodeCount: 0, providerNotes: [] });
+    groups.push({ name: '直连', kind: 'service', groupType: 'select', defaultSelected: '🇨🇳 直连 | IPv4优先', options: ['🇨🇳 直连 | IPv4优先', '🇨🇳 直连 | IPv6优先'], nodes: [], nodeCount: 0, providerNotes: [] });
+    REGION_NAMES.forEach(function (rn) {
+      var items = nodeItems(policyGroupMembers(state, rn));
+      groups.push({ name: rn, kind: 'region', groupType: regionType, defaultSelected: '', options: [], nodes: items, nodeCount: items.length, providerNotes: providerNote });
+    });
+    var otherItems = nodeItems(policyGroupMembers(state, '其他节点'));
+    groups.push({ name: '其他节点', kind: 'region', groupType: regionType, defaultSelected: '', options: [], nodes: otherItems, nodeCount: otherItems.length, providerNotes: providerNote });
+    var byName = {};
+    groups.forEach(function (g) { byName[g.name] = g; });
+    var out = [];
+    effectiveGroupOrder(state).forEach(function (n) {
+      if (byName[n]) { out.push(byName[n]); delete byName[n]; }
+    });
+    groups.forEach(function (g) { if (byName[g.name]) { out.push(g); delete byName[g.name]; } });
+    return out;
+  }
+
   function addGroup(state, name) {
     var v = validateGroupName(name);
     if (!v.ok) return v;
@@ -779,6 +906,9 @@
     state.nodes.forEach(function (n) { if (n.groupName === oldName) { n.groupName = newName; updated++; } });
     var idx = state.groups.indexOf(oldName);
     if (idx !== -1) state.groups[idx] = newName;
+    if (state.settings && Array.isArray(state.settings.groupOrder)) {
+      state.settings.groupOrder = state.settings.groupOrder.map(function (n) { return n === oldName ? newName : n; });
+    }
     return { ok: true, updatedNodes: updated };
   }
 
@@ -1125,11 +1255,14 @@
     out.push('');
 
     // proxy-groups：Bettbox 托管模式的分组结构（静态等价实现：地区组用
-    // include-all + filter 动态收录节点，服务组成员为组名引用）
+    // include-all + filter 动态收录节点，服务组成员为组名引用）。
+    // 分组顺序可由「分流预览」拖动调整（保存在 settings.groupOrder）。
     out.push('proxy-groups:');
+    var groupEntries = [];
+    function pushGroup(name, line) { groupEntries.push({ name: name, line: line }); }
     var svcBase = ['默认代理', '手动选择'].concat(REGION_NAMES, ['其他节点']);
     function icon(file) { return ', icon: "' + ICON_BASE + file + '"'; }
-    out.push('  - {name: 默认代理, type: select, proxies: [' + REGION_NAMES.concat(['其他节点', '手动选择']).join(', ') + ']' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
+    pushGroup('默认代理', '  - {name: 默认代理, type: select, proxies: [' + REGION_NAMES.concat(['其他节点', '手动选择']).join(', ') + ']' + icon('common/Proxy.svg') + ', empty-fallback: REJECT}');
     var subGroups = subscriptionGroupNames(state);
     var manualHeads = customGroups.concat(subGroups);
     if (manualHeads.length) {
@@ -1139,51 +1272,46 @@
       // （use 引用订阅源），无法按名字前缀排除，仍会同时出现在手动选择里。
       // 其余节点仍由 include-all 收录
       var manualExclude = '🇨🇳 直连' + customGroups.map(function (g) { return '|^' + escapeRegExp(g) + '\\\\|'; }).join('');
-      out.push('  - {name: 手动选择, type: select, proxies: [' + manualHeads.join(', ') + '], include-all: true, exclude-filter: "' + manualExclude + '"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+      pushGroup('手动选择', '  - {name: 手动选择, type: select, proxies: [' + manualHeads.join(', ') + '], include-all: true, exclude-filter: "' + manualExclude + '"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
       customGroups.forEach(function (g) {
-        out.push('  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
+        pushGroup(g, '  - {name: ' + g + ', type: select, include-all: true, filter: "^' + escapeRegExp(g) + '\\\\|"}');
       });
       subGroups.forEach(function (g) {
-        out.push('  - {name: ' + g + ', type: select, use: [' + g + '], empty-fallback: REJECT}');
+        pushGroup(g, '  - {name: ' + g + ', type: select, use: [' + g + '], empty-fallback: REJECT}');
       });
     } else {
-      out.push('  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
+      pushGroup('手动选择', '  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
     }
-    var services = [
-      ['AI', 'common/Anthropic.svg', null, '美国'],
-      ['YouTube', 'common/YouTube.svg', null, null],
-      ['FCM', 'common/FCM.svg', true, '默认代理'],
-      ['Google', 'common/Google.svg', null, '美国'],
-      ['Telegram', 'common/Telegram.svg', null, null],
-      ['GitHub', 'common/GitHub.svg', null, null],
-      ['Microsoft', 'common/Microsoft.svg', true, null],
-      ['Apple', 'common/Apple.svg', true, '直连'],
-      ['Steam', 'common/Steam.svg', true, null],
-      ['TikTok', 'common/TikTok.svg', null, '日本'],
-      ['Twitter', 'common/Twitter.svg', null, null],
-      ['Meta', 'common/Meta.svg', null, null],
-      ['Netflix', 'common/Netflix.svg', null, null],
-      ['Crypto', 'common/Bitcoin.svg', null, '日本']
-    ];
-    services.forEach(function (sv) {
+    SERVICE_GROUP_DEFS.forEach(function (sv) {
       var members = svcBase.slice();
-      if (sv[2]) members.push('直连');
-      var line = '  - {name: ' + sv[0] + ', type: select, proxies: [' + members.join(', ') + ']';
-      if (sv[3]) line += ', default-selected: ' + sv[3];
-      line += icon(sv[1]) + ', empty-fallback: REJECT}';
-      out.push(line);
+      if (sv.direct) members.push('直连');
+      var line = '  - {name: ' + sv.name + ', type: select, proxies: [' + members.join(', ') + ']';
+      if (sv.defaultSelected) line += ', default-selected: ' + sv.defaultSelected;
+      line += icon(sv.icon) + ', empty-fallback: REJECT}';
+      pushGroup(sv.name, line);
     });
-    out.push('  - {name: AdBlock, type: select, proxies: [REJECT, PASS, 直连, 默认代理]' + icon('common/AdBlock.svg') + ', empty-fallback: REJECT}');
-    out.push('  - {name: 直连, type: select, proxies: ["🇨🇳 直连 | IPv4优先", "🇨🇳 直连 | IPv6优先"], default-selected: "🇨🇳 直连 | IPv4优先"' + icon('flag/China.svg') + ', empty-fallback: REJECT}');
+    pushGroup('AdBlock', '  - {name: AdBlock, type: select, proxies: [REJECT, PASS, 直连, 默认代理]' + icon('common/AdBlock.svg') + ', empty-fallback: REJECT}');
+    pushGroup('直连', '  - {name: 直连, type: select, proxies: ["🇨🇳 直连 | IPv4优先", "🇨🇳 直连 | IPv6优先"], default-selected: "🇨🇳 直连 | IPv4优先"' + icon('flag/China.svg') + ', empty-fallback: REJECT}');
     // 地区组与「其他节点」的类型可在设置里选（默认 select 与 Bettbox 方案一致；
     // url-test 定时测速自动用最快的活节点，fallback 按顺序用第一个活节点、失效顺延）
     var regionType = (state.settings && (state.settings.regionGroupType === 'url-test' || state.settings.regionGroupType === 'fallback')) ? state.settings.regionGroupType : 'select';
     var regionAuto = regionType === 'url-test' ? ', url: https://www.gstatic.com/generate_204, interval: 300, tolerance: 50'
       : regionType === 'fallback' ? ', url: https://www.gstatic.com/generate_204, interval: 300' : '';
     REGION_NAMES.forEach(function (rn) {
-      out.push('  - {name: ' + rn + ', type: ' + regionType + ', include-all: true, filter: "' + REGION_FILTERS[rn] + '"' + icon(REGION_ICONS[rn]) + regionAuto + ', empty-fallback: REJECT}');
+      pushGroup(rn, '  - {name: ' + rn + ', type: ' + regionType + ', include-all: true, filter: "' + REGION_FILTERS[rn] + '"' + icon(REGION_ICONS[rn]) + regionAuto + ', empty-fallback: REJECT}');
     });
-    out.push('  - {name: 其他节点, type: ' + regionType + ', include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + regionAuto + ', empty-fallback: REJECT}');
+    pushGroup('其他节点', '  - {name: 其他节点, type: ' + regionType + ', include-all: true, exclude-filter: "' + OTHER_EXCLUDE + '"' + icon('common/WorldMap.svg') + regionAuto + ', empty-fallback: REJECT}');
+    // 按用户拖动后的分组顺序输出（未指定顺序时为标准 Bettbox 顺序）
+    var groupOrder = effectiveGroupOrder(state);
+    var groupLineByName = {};
+    groupEntries.forEach(function (ge) { if (!groupLineByName[ge.name]) groupLineByName[ge.name] = ge.line; });
+    var groupEmitted = {};
+    groupOrder.forEach(function (n) {
+      if (groupLineByName[n] && !groupEmitted[n]) { out.push(groupLineByName[n]); groupEmitted[n] = true; }
+    });
+    groupEntries.forEach(function (ge) {
+      if (!groupEmitted[ge.name]) { out.push(ge.line); groupEmitted[ge.name] = true; }
+    });
     out.push('');
 
     // rules（用户自定义顺序与目标；为空时兜底 MATCH；MATCH 之后的规则不会生效，
@@ -1535,6 +1663,10 @@
     buildNodeName: buildNodeName,
     nodeYaml: nodeYaml,
     listGroups: listGroups,
+    effectiveGroupOrder: effectiveGroupOrder,
+    moveGroup: moveGroup,
+    previewGroups: previewGroups,
+    reorderGroupNode: reorderGroupNode,
     addGroup: addGroup,
     renameGroup: renameGroup,
     deleteGroup: deleteGroup,

@@ -550,6 +550,118 @@ test('11.1 NSIS 逐文件实时明细：模板补丁脚本、复制函数、版�
 });
 
 // ---------------------------------------------------------------------------
+// 12) 分流预览与拖动排序：全部分组实时成员 + 分组顺序 + 节点顺序
+// ---------------------------------------------------------------------------
+function previewState() {
+  var st = Core.emptyState();
+  Core.addGroup(st, '我的组');
+  Core.addSubscription(st, '我的订阅', 'https://sub.example.com/sub');
+  [
+    baseNode('trojan', { password: 'p', servername: 'a.com' }, { groupName: '我的组', location: '日本', server: 'jp1.example.com', port: 443 }),
+    baseNode('trojan', { password: 'p', servername: 'a.com' }, { groupName: '全部节点', location: '日本', server: 'jp2.example.com', port: 443 }),
+    baseNode('trojan', { password: 'p', servername: 'a.com' }, { groupName: '全部节点', location: '香港', server: 'hk1.example.com', port: 443 }),
+    baseNode('trojan', { password: 'p', servername: 'a.com' }, { groupName: '全部节点', location: '美国', server: 'us1.example.com', port: 443 })
+  ].forEach(function (n) { var r = Core.addNode(st, n); assert.strictEqual(r.ok, true, r.error); });
+  return st;
+}
+function groupNamesFromYaml(y) {
+  var start = y.indexOf('proxy-groups:\n');
+  var end = y.indexOf('\nrules:', start);
+  return y.slice(start, end).split('\n').filter(function (l) { return l.indexOf('  - {name: ') === 0; }).map(function (l) {
+    return l.match(/^  - \{name: ([^,]+),/)[1];
+  });
+}
+test('12.1 previewGroups 实时预览全部分流组及成员/选项', function () {
+  var st = previewState();
+  var groups = Core.previewGroups(st);
+  var byName = {};
+  groups.forEach(function (g) { byName[g.name] = g; });
+  // 默认代理 + 手动选择 + 自定义组 + 订阅组 + 14 个服务组 + AdBlock + 直连 + 11 个地区组 + 其他节点 = 32
+  assert.strictEqual(groups.length, 32);
+  assert.strictEqual(byName['默认代理'].options.join(','), Core.POLICY_GROUPS.filter(function (p) { return p.name !== '默认代理' && p.name !== '手动选择'; }).map(function (p) { return p.name; }).join(',') + ',手动选择');
+  // 自定义分组节点：只包含组名前缀匹配的节点
+  assert.strictEqual(byName['我的组'].nodes.length, 1);
+  assert.ok(byName['我的组'].nodes[0].name.indexOf('我的组|日本|jp1.example.com|443') === 0);
+  // 地区组实时成员（包含自定义分组的同名地区节点，与导出 filter 语义一致）
+  assert.strictEqual(byName['日本'].nodes.length, 2);
+  assert.strictEqual(byName['香港'].nodes.length, 1);
+  // 手动选择：排除自定义分组节点，并列出下级分组选项
+  assert.strictEqual(byName['手动选择'].nodes.length, 3);
+  assert.ok(byName['手动选择'].nodes.every(function (n) { return n.name.indexOf('我的组|') !== 0; }));
+  assert.deepStrictEqual(byName['手动选择'].options, ['我的组', '我的订阅']);
+  // 订阅分组与说明
+  assert.strictEqual(byName['我的订阅'].kind, 'subscription');
+  assert.ok(byName['日本'].providerNotes.length === 1);
+  // 服务组选项与默认项
+  assert.ok(byName['AI'].options.indexOf('直连') === -1);
+  assert.ok(byName['FCM'].options.indexOf('直连') !== -1);
+  assert.strictEqual(byName['FCM'].defaultSelected, '默认代理');
+  assert.strictEqual(byName['Apple'].defaultSelected, '直连');
+  assert.strictEqual(byName['直连'].defaultSelected, '🇨🇳 直连 | IPv4优先');
+  // 地区组类型跟随设置
+  st.settings.regionGroupType = 'url-test';
+  assert.strictEqual(Core.previewGroups(st).filter(function (g) { return g.name === '日本'; })[0].groupType, 'url-test');
+});
+test('12.2 moveGroup 拖动分组顺序：预览与导出 proxy-groups 同步变化', function () {
+  var st = previewState();
+  var y0 = Core.generateFullYaml(st);
+  var names0 = Core.previewGroups(st).map(function (g) { return g.name; });
+  assert.deepStrictEqual(groupNamesFromYaml(y0), names0, '默认情况下导出分组顺序应与预览一致');
+  assert.ok(names0.indexOf('香港') < names0.indexOf('日本'));
+  var res = Core.moveGroup(st, '香港', '日本', true);
+  assert.strictEqual(res.ok, true, res.error);
+  assert.ok(st.settings.groupOrder.indexOf('香港') === st.settings.groupOrder.indexOf('日本') + 1);
+  var names1 = Core.previewGroups(st).map(function (g) { return g.name; });
+  assert.strictEqual(names1.indexOf('香港'), names1.indexOf('日本') + 1);
+  var y1 = Core.generateFullYaml(st);
+  assert.deepStrictEqual(groupNamesFromYaml(y1), names1, '拖动分组后导出顺序应同步');
+  // 移动到最前面（before）
+  assert.strictEqual(Core.moveGroup(st, '其他节点', '默认代理', false).ok, true);
+  assert.strictEqual(Core.previewGroups(st)[0].name, '其他节点');
+  // 无效移动 / 重命名后顺序保持
+  assert.strictEqual(Core.moveGroup(st, '不存在的组', '日本', false).ok, false);
+  assert.strictEqual(Core.moveGroup(st, '日本', '日本', false).ok, false);
+  var beforeRename = Core.effectiveGroupOrder(st).slice();
+  var rr = Core.renameGroup(st, '我的组', '新名字组');
+  assert.strictEqual(rr.ok, true, rr.error);
+  var afterRename = Core.effectiveGroupOrder(st);
+  var oldIdx = beforeRename.indexOf('我的组');
+  assert.strictEqual(afterRename.indexOf('新名字组'), oldIdx, '分组改名后应保持原顺序位置');
+});
+test('12.3 reorderGroupNode 拖动节点顺序：更新 state.nodes 与导出 proxies 顺序，不影响其他节点', function () {
+  var st = previewState();
+  var ids = st.nodes.map(function (n) { return n.id; });
+  // 初始：jp1(自定义组), jp2, hk1, us1
+  assert.strictEqual(st.nodes.length, 4);
+  // 在「日本」组（成员 jp1, jp2）中把 jp2 拖到 jp1 之前 -> 仅交换 #0 与 #1 两个槽位
+  var jp = Core.previewGroups(st).filter(function (g) { return g.name === '日本'; })[0];
+  assert.deepStrictEqual(jp.nodes.map(function (n) { return n.id; }), [ids[0], ids[1]]);
+  var res = Core.reorderGroupNode(st, [ids[0], ids[1]], ids[1], ids[0], false);
+  assert.strictEqual(res.ok, true, res.error);
+  assert.deepStrictEqual(st.nodes.map(function (n) { return n.id; }), [ids[1], ids[0], ids[2], ids[3]]);
+  var jp2 = Core.previewGroups(st).filter(function (g) { return g.name === '日本'; })[0];
+  assert.deepStrictEqual(jp2.nodes.map(function (n) { return n.id; }), [ids[1], ids[0]]);
+  // 非成员节点位置不变：hk1 仍在 #2，us1 仍在 #3
+  assert.strictEqual(st.nodes[2].id, ids[2]);
+  assert.strictEqual(st.nodes[3].id, ids[3]);
+  // 导出 proxies 顺序随 state.nodes：jp2 应排在 jp1 之前
+  var y = Core.generateFullYaml(st);
+  var yaml = y.slice(y.indexOf('\nproxies:'), y.indexOf('\nproxy-groups:'));
+  assert.ok(yaml.indexOf('jp2.example.com') !== -1 && yaml.indexOf('jp1.example.com') !== -1);
+  assert.ok(yaml.indexOf('jp2.example.com') < yaml.indexOf('jp1.example.com'), 'YAML proxies 顺序应与拖动后的节点顺序一致');
+  // after 语义：在「手动选择」里把 hk1 拖到 us1 之后 -> 手动选择成员顺序变化，但只重排这些成员占用的槽位
+  var manualIds = Core.policyGroupMembers(st, '手动选择').map(function (n) { return n.id; });
+  assert.deepStrictEqual(manualIds, [ids[1], ids[2], ids[3]]);
+  var res2 = Core.reorderGroupNode(st, manualIds, ids[2], ids[3], true);
+  assert.strictEqual(res2.ok, true, res2.error);
+  assert.deepStrictEqual(Core.policyGroupMembers(st, '手动选择').map(function (n) { return n.id; }), [ids[1], ids[3], ids[2]]);
+  // 防御：不在成员中的节点 / 相同节点 / 空列表
+  assert.strictEqual(Core.reorderGroupNode(st, manualIds, ids[0], ids[1], false).ok, false);
+  assert.strictEqual(Core.reorderGroupNode(st, manualIds, ids[1], ids[1], false).ok, false);
+  assert.strictEqual(Core.reorderGroupNode(st, [], ids[1], ids[2], false).ok, false);
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

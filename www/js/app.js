@@ -32,6 +32,8 @@
     if (typeof s.settings.tunBypassLan !== 'boolean') s.settings.tunBypassLan = true;
     // 地区组类型默认手动选择（select），另可选自动测速 / 故障转移
     if (['select', 'url-test', 'fallback'].indexOf(s.settings.regionGroupType) < 0) s.settings.regionGroupType = 'select';
+    // 分流预览拖动自定义的分组顺序（空数组表示使用标准顺序）
+    if (!Array.isArray(s.settings.groupOrder)) s.settings.groupOrder = [];
     if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(); s.rulesScheme = 'bettbox1'; return s; }
     // 方案迁移（一次性）：v1.0.28 起分组与默认规则改为 Bettbox 托管模式方案。
     // 旧方案的内置规则整体退役（按旧出厂签名识别），用户自加规则保留，
@@ -367,7 +369,52 @@
     $('rule-payload-row').style.display = (ty === 'RULE-SET' || ty === 'MATCH') ? 'none' : '';
   }
 
-  function renderAll() { renderNodes(); renderGroups(); renderSubs(); renderRules(); renderYaml(); applyI18n(); }
+  // ------------------------------------------------------------ 分流预览页
+  // 实时渲染导出配置里的全部分流组及其成员/选项；支持拖动调整分组顺序和节点顺序
+  function renderPreview() {
+    var box = $('preview-list');
+    if (!box) return;
+    var groups = Core.previewGroups(state);
+    $('preview-empty').style.display = groups.length ? 'none' : 'block';
+    box.innerHTML = groups.map(function (g) {
+      var badges = '<span class="badge">' + esc(g.groupType) + '</span>';
+      if (g.defaultSelected) badges += '<span class="rule-badge">' + esc(t('默认：{0}', g.defaultSelected)) + '</span>';
+      var countLabel = '';
+      if (g.kind === 'subscription') countLabel = t('订阅分组');
+      else if (g.kind === 'region' || g.kind === 'custom' || g.kind === 'manual') countLabel = t('{0} 个节点', g.nodeCount);
+      else countLabel = t('{0} 个选项', g.options.length);
+
+      var body = '';
+      if (g.nodes && g.nodes.length) {
+        body += '<div class="preview-members">' + g.nodes.map(function (n) {
+          return '<div class="preview-node" draggable="true" data-preview-node="' + esc(n.id) + '" data-group="' + esc(g.name) + '">' +
+            '<span class="drag-handle" title="' + esc(t('拖动调整节点顺序')) + '" aria-hidden="true">⋮⋮</span>' +
+            '<span class="preview-node-name">' + esc(n.name) + '</span>' +
+            '<span class="badge">' + esc(n.type || '') + '</span></div>';
+        }).join('') + '</div>';
+      }
+      if (g.options && g.options.length) {
+        body += '<div class="preview-options"><span class="hint">' + esc(t('可选成员：')) + '</span>' +
+          g.options.map(function (o) { return '<span class="preview-chip">' + esc(o) + '</span>'; }).join('') + '</div>';
+      }
+      if (g.providerNotes && g.providerNotes.length) {
+        g.providerNotes.forEach(function (note) { body += '<div class="hint">' + esc(t(note)) + '</div>'; });
+      }
+      if (g.kind === 'subscription') body += '<div class="hint">' + esc(t('节点由订阅提供，导出后在 Clash 客户端中加载。')) + '</div>';
+      if ((!g.nodes || !g.nodes.length) && (!g.options || !g.options.length) && g.kind !== 'subscription') {
+        body += '<div class="hint">' + esc(t('暂无可显示的节点')) + '</div>';
+      }
+      return '<div class="card preview-group" draggable="true" data-preview-group="' + esc(g.name) + '">' +
+        '<div class="card-head preview-head">' +
+        '<span class="drag-handle" title="' + esc(t('拖动调整分组顺序')) + '" aria-hidden="true">⋮⋮</span>' +
+        '<strong class="preview-group-name">' + esc(g.name) + '</strong>' +
+        '<span class="badges">' + badges + '</span>' +
+        '<span class="hint preview-count">' + esc(countLabel) + '</span>' +
+        '</div>' + body + '</div>';
+    }).join('');
+  }
+
+  function renderAll() { renderNodes(); renderGroups(); renderSubs(); renderRules(); renderPreview(); renderYaml(); applyI18n(); }
   function renderYaml() { $('yaml-out').value = Core.generateFullYaml(state); }
 
   // ---------------------------------------------------------------- 添加/编辑节点
@@ -1053,8 +1100,88 @@
         if (!state.settings) state.settings = {};
         state.settings.regionGroupType = regionSel.value;
         save();
+        renderPreview();
       });
     }
+
+    // 分流预览：拖动调整分组顺序与组内节点顺序
+    var previewDrag = null;
+    function clearPreviewDropMarks() {
+      document.querySelectorAll('#preview-list .drop-before, #preview-list .drop-after').forEach(function (el) {
+        el.classList.remove('drop-before', 'drop-after');
+      });
+    }
+    var previewList = $('preview-list');
+    if (previewList) {
+      previewList.addEventListener('dragstart', function (e) {
+        if (!e.target || !e.target.closest) return;
+        var nodeEl = e.target.closest('.preview-node');
+        var grpEl = e.target.closest('.preview-group');
+        if (nodeEl) {
+          previewDrag = { type: 'node', id: nodeEl.dataset.previewNode, group: nodeEl.dataset.group, overEl: null, overId: '', after: false };
+          nodeEl.classList.add('dragging');
+        } else if (grpEl) {
+          previewDrag = { type: 'group', name: grpEl.dataset.previewGroup, overEl: null, overId: '', after: false };
+          grpEl.classList.add('dragging');
+        } else {
+          return;
+        }
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', previewDrag.type === 'node' ? previewDrag.id : previewDrag.name); } catch (err) {}
+        }
+      });
+      previewList.addEventListener('dragover', function (e) {
+        if (!previewDrag || !e.target || !e.target.closest) return;
+        var target = null;
+        if (previewDrag.type === 'node') {
+          target = e.target.closest('.preview-node');
+          if (!target || target.dataset.group !== previewDrag.group || target.dataset.previewNode === previewDrag.id) return;
+        } else {
+          target = e.target.closest('.preview-group');
+          if (!target || target.dataset.previewGroup === previewDrag.name) return;
+        }
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        var rect = target.getBoundingClientRect();
+        var after = e.clientY > rect.top + rect.height / 2;
+        if (previewDrag.overEl && previewDrag.overEl !== target) {
+          previewDrag.overEl.classList.remove('drop-before', 'drop-after');
+        }
+        target.classList.remove('drop-before', 'drop-after');
+        target.classList.add(after ? 'drop-after' : 'drop-before');
+        previewDrag.overEl = target;
+        previewDrag.overId = previewDrag.type === 'node' ? target.dataset.previewNode : target.dataset.previewGroup;
+        previewDrag.after = after;
+      });
+      previewList.addEventListener('drop', function (e) {
+        if (!previewDrag) return;
+        e.preventDefault();
+        var d = previewDrag;
+        previewDrag = null;
+        clearPreviewDropMarks();
+        if (!d.overId) return;
+        if (d.type === 'node') {
+          var pg = Core.previewGroups(state).filter(function (x) { return x.name === d.group; })[0];
+          var ids = pg && pg.nodes ? pg.nodes.map(function (n) { return n.id; }) : [];
+          var res = Core.reorderGroupNode(state, ids, d.id, d.overId, d.after);
+          if (!res.ok) { msg($('preview-msg'), res.error || t('排序失败'), false); return; }
+          save(); renderAll();
+          msg($('preview-msg'), t('节点顺序已更新'), true);
+        } else {
+          var res2 = Core.moveGroup(state, d.name, d.overId, d.after);
+          if (!res2.ok) { msg($('preview-msg'), res2.error || t('排序失败'), false); return; }
+          save(); renderAll();
+          msg($('preview-msg'), t('分组顺序已更新'), true);
+        }
+      });
+      previewList.addEventListener('dragend', function () {
+        previewDrag = null;
+        clearPreviewDropMarks();
+        document.querySelectorAll('#preview-list .dragging').forEach(function (el) { el.classList.remove('dragging'); });
+      });
+    }
+
     $('update-now-btn').addEventListener('click', function () { startInAppUpdate(); });
     $('update-later-btn').addEventListener('click', function () { $('update-modal').hidden = true; });
     var openFolderBtn = $('update-open-folder-btn');

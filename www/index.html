@@ -22,6 +22,7 @@
   <button class="tab-btn active" data-tab="nodes">节点</button>
   <button class="tab-btn" data-tab="add">添加节点</button>
   <button class="tab-btn" data-tab="groups">分组</button>
+  <button class="tab-btn" data-tab="preview">分流预览</button>
   <button class="tab-btn" data-tab="subs">订阅</button>
   <button class="tab-btn" data-tab="rules">分流规则</button>
   <button class="tab-btn" data-tab="export">导出配置</button>
@@ -115,6 +116,14 @@
     <h3>自定义分组</h3>
     <div id="group-empty" class="empty">还没有自定义分组。用上方输入框新建一个吧。</div>
     <div id="group-list"></div>
+  </section>
+
+  <!-- 分流预览 -->
+  <section id="tab-preview" class="tab-page">
+    <p class="hint">实时预览导出配置中的全部分流组（策略组）及其成员/选项。拖动组标题左侧的 ⋮⋮ 手柄可调整分组顺序；拖动节点前的 ⋮⋮ 手柄可调整节点顺序（写入 proxies 顺序，影响所有按节点筛选的分组及 url-test/fallback 顺序）。顺序保存在本机并随 YAML 导出。</p>
+    <p id="preview-msg" class="msg"></p>
+    <div id="preview-empty" class="empty" style="display:none">暂无可预览的分组</div>
+    <div id="preview-list"></div>
   </section>
 
   <!-- 订阅 -->
