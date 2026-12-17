@@ -423,6 +423,18 @@ test('8.1 FCM 默认选择默认代理、Apple 默认选择直连，且两者仍
 });
 
 // ---------------------------------------------------------------------------
+// 9) 软件内更新：安装包下载到系统默认下载目录，日志留在应用数据目录
+// ---------------------------------------------------------------------------
+test('9.1 更新安装包写入系统下载目录（getPath downloads），日志仍写 userData/updates', function () {
+  var src = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+  assert.ok(src.indexOf("app.getPath('downloads')") !== -1, '应使用 app.getPath(\'downloads\') 作为下载目录');
+  assert.ok(src.indexOf('path.join(downloadsDir(), safe)') !== -1, '安装包应写入 downloadsDir()');
+  assert.ok(src.indexOf('shell.openPath(downloadsDir())') !== -1, '打开安装包文件夹应打开系统下载目录');
+  assert.ok(src.indexOf("path.join(app.getPath('userData'), 'updates')") !== -1, 'update.log 仍应保存在 userData/updates');
+  assert.ok(!/updatesDir\(/.test(src), '不应残留旧的 updatesDir() 引用');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

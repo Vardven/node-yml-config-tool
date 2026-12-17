@@ -2,6 +2,14 @@
 
 本文件记录 node-yml-config-tool 的所有重要变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/)。
 
+## [1.0.42] — 2026-12-17
+
+软件内更新的安装包改为存到系统默认下载目录：
+
+- **Electron 主进程**（`electron/main.js`）：更新安装包从 `userData/updates` 改为保存到系统默认下载目录（`app.getPath('downloads')`，Windows 即用户的「下载」文件夹，与浏览器下载位置一致）；「打开安装包所在文件夹」也直接打开该目录；同版本已下载且大小一致的安装包仍会跳过重复下载。
+- **日志不污染下载目录**：`update.log` 仍保留在 `userData/updates/update.log`，仅安装包落到下载目录。
+- 回归测试新增 9.1 校验下载路径，共 29 项。
+
 ## [1.0.41] — 2026-12-17
 
 调整两个策略组的默认选中项，避免新导入配置后 FCM 通知不可用：

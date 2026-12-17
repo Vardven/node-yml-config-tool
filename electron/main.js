@@ -13,22 +13,30 @@ ipcMain.handle('fetch-text', async (event, url, headers) => {
 
 // ---------------------------------------------------------------------------
 // 软件内更新：下载新版安装包并打开安装程序（exe 打开后退出本应用让安装继续）。
-// 安装包放在 userData/updates 持久目录（不用临时目录）：同名且大小一致的
-// 文件已存在时跳过重复下载、直接安装。下载与启动都写 update.log，更新出
-// 问题时能查到卡在哪一步，而不是像旧版那样静默失败、无迹可寻。
+// 安装包保存到系统默认下载目录（app.getPath('downloads')，与浏览器下载位置一致）：
+// 同名且大小一致的文件已存在时跳过重复下载、直接安装。下载与启动日志仍写
+// userData/updates/update.log，不往下载目录里放日志；更新出问题时能查到卡在
+// 哪一步，而不是像旧版那样静默失败、无迹可寻。
 // ---------------------------------------------------------------------------
-function updatesDir() {
+function downloadsDir() {
+  let dir;
+  try { dir = app.getPath('downloads'); } catch (e) { dir = ''; }
+  if (!dir) dir = path.join(app.getPath('home'), 'Downloads');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  return dir;
+}
+function updateLogDir() {
   const dir = path.join(app.getPath('userData'), 'updates');
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
   return dir;
 }
 function updateLog(line) {
-  try { fs.appendFileSync(path.join(updatesDir(), 'update.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) {}
+  try { fs.appendFileSync(path.join(updateLogDir(), 'update.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) {}
 }
 function downloadedFile(filename, size) {
   const safe = path.basename(String(filename || ''));
   if (!safe || !(Number(size) > 0)) return null;
-  const dest = path.join(updatesDir(), safe);
+  const dest = path.join(downloadsDir(), safe);
   try {
     const st = fs.statSync(dest);
     if (st.isFile() && st.size === Number(size)) return dest;
@@ -37,17 +45,17 @@ function downloadedFile(filename, size) {
 }
 
 ipcMain.handle('update-downloaded', async (event, filename, size) => {
-  return { downloaded: !!downloadedFile(filename, size), dir: updatesDir() };
+  return { downloaded: !!downloadedFile(filename, size), dir: downloadsDir() };
 });
 
 ipcMain.handle('open-update-folder', async () => {
-  await shell.openPath(updatesDir());
+  await shell.openPath(downloadsDir());
   return { ok: true };
 });
 
 ipcMain.handle('download-update', async (event, url, filename, size) => {
   const safe = path.basename(String(filename || 'update.bin'));
-  const dest = path.join(updatesDir(), safe);
+  const dest = path.join(downloadsDir(), safe);
   let reused = false;
   if (downloadedFile(safe, size)) {
     reused = true;
