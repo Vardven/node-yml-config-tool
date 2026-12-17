@@ -1,226 +1,242 @@
-# Clash YML 配置工具
+# Clash YML 配置工具（node-yml-config-tool）
 
-把 **v2rayN 的单个节点**和 **Clash 订阅**融合到一份配置里：在一个工具里统一管理单个节点与订阅，自由分组，一键导出完整的 Clash / mihomo YAML 拿去用；反过来，订阅里的节点也能拆成单个节点，一个一个复制成分享链接，粘回 v2rayN 单独使用。
+把 **v2rayN 的单个节点** 与 **Clash 订阅** 融合到一份配置里：在一个工具里统一管理单个节点与订阅，自由分组，一键导出完整、可直接导入 Clash Verge / mihomo 的 YAML；反过来，也能把订阅里的节点拆成单个节点、复制成分享链接粘回 v2rayN 单独使用。
 
-同一份代码有四种用法：
+同一份代码提供四种形态：
 
-- **网页版**：部署到任意静态托管后用浏览器打开，手机、电脑都行，可「添加到主屏幕」当 App 用
-- **Windows**：Electron 打包的 `.exe`（x64 / ARM64，各有安装版 + 免安装版）
-- **Android**：Capacitor 打包的 `.apk`（正式签名版，可覆盖升级；通用版 + 按架构分包）
-- **macOS**：Electron 打包的 `.dmg`（Apple Silicon / Intel）
-
-## 下载
-
-到 [Releases 页](https://github.com/Vardven/node-yml-config-tool/releases/latest)下载最新版，按自己的系统和架构选：
-
-| OS | 可选文件 |
+| 形态 | 说明 |
 | --- | --- |
-| Android | APK ARMv8 · APK ARMv7 · APK x64 · 通用版 APK |
-| Windows | Setup x64 · Portable x64 · Setup ARM64 · Portable ARM64 |
-| macOS | DMG Apple Silicon · DMG Intel X64 |
+| **网页版** | 纯静态 `www/`，可部署到任意静态托管，浏览器直接打开 |
+| **Windows** | Electron 打包的安装版 / 免安装版（x64、ARM64） |
+| **Android** | Capacitor 打包的 APK（正式签名、可覆盖升级，含通用包与分架构包） |
+| **macOS** | Electron 打包的 DMG（Apple Silicon、Intel x64，未签名） |
 
-各文件的区别和装法见下面「使用方法」里对应的系统小节。
+当前版本：**v1.0.0**（整合此前全部 `1.0.x` 迭代的统一正式基线，详见 [CHANGELOG.md](CHANGELOG.md)）。
 
-## 界面截图
+---
 
-> 截图中的节点均为演示数据（example.com 示例地址），工具本身不含任何预置数据。
+## 功能特性
 
-节点列表——每个节点可单独「复制链接」粘回 v2rayN：
+### 节点管理
 
-![节点列表](docs/screenshots/nodes.png)
+- 支持 **vless / vmess / trojan / hysteria2 / tuic / anytls / ss** 分享链接解析：单条或一次粘贴多条批量添加，自动拼接被换行断开的长链接、清理多余空格；也可手动填写参数。
+- 节点按 `分组名|地点名|地址|端口` 自动命名；添加时优先按链接备注、再按域名后缀预填国家/地区，CDN 前置或纯 IP 无法确定时提示手动填写，不随意猜测。
+- 列表支持勾选多选、按当前筛选全选、批量删除；导入时同分组内同类型、同地址端口与凭据的重复节点自动去重并提示。
+- 任意节点可复制为 v2rayN 分享链接；导出页支持一键复制全部节点链接或下载链接清单 `.txt`。
 
-分组页——上半是 YAML 里的策略组（按地区自动归类，只能查看成员），下半是可自己改名、还能整组移动节点的自定义分组：
+### 订阅管理
 
-![分组页](docs/screenshots/groups.png)
+- 添加订阅链接后，导出配置会为每条订阅生成 `proxy-providers`，节点自动进入「手动选择」与各地区组，并生成同名分组挂在「手动选择」下；订阅改名、换链接、删除时联动更新。
+- **解析订阅**：粘贴订阅链接直接拉取解析并列出候选节点，支持一键检测国家/地区，CDN 前置节点明确标注「出口国家不确定」并允许手动修改；Windows / Android 原生拉取不受跨域限制。
+- **导入订阅内容**：粘贴 Base64 内容自动解码（标准 / 无填充 / URL 安全字母表 / 双层编码均可），链接列表或 Clash YAML 均可解析导入，可逐个确认或一键全部添加。
 
-订阅页——添加订阅链接用于导出配置；粘贴订阅链接点「解析订阅」直接拉取，或粘贴 Base64 内容解码，把订阅拆成单个节点挑选导入：
+### 分组与策略组
 
-![订阅页](docs/screenshots/subs.png)
+- 内置策略组与规则方案来自 **Bettbox 托管模式**：手动选择、11 个地区组、其他节点，以及默认代理 / AI / YouTube / Google / Telegram / Netflix 等服务组与双直连组（IPv4 优先 / IPv6 优先）。
+- 地区组类型可切换：**手动选择**（选哪个用哪个）、**自动测速**（url-test）、**故障转移**（fallback），作用于 11 个地区组与「其他节点」。
+- 支持**自定义分组**：新建、重命名（同步组内节点名）、删除、整组或逐个「移动节点」；导出时生成真正的策略组并挂在「手动选择」下，也可被自定义规则选为目标。
+- 分组名 / 订阅名统一校验：拒绝内置保留名（如 `全部节点`、`DIRECT`、`REJECT`、`GLOBAL`、内置策略组名等）与 YAML 特殊字符，并与内置分组互斥重名。
 
-导出配置——预览完整 YAML，可下载或复制；还能把全部节点导出成链接清单：
+### 分流规则
 
-![导出配置](docs/screenshots/export.png)
+- 内置 **40 条** Bettbox 默认规则（规则集 `appshubcc/bett-rules`）完全锁定，目标与顺序不可修改，防止误改。
+- 自定义规则类型支持 `RULE-SET` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` / `DOMAIN` / `IP-CIDR` / `GEOIP` / `MATCH`，目标可选任意策略组或自定义分组，支持命名（写入注释）、删除与 ↑↓ 调序。
 
-设置页（右上角齿轮进入）——语言切换、检查更新、关于与许可：
+### 配置导出与防泄漏
 
-![设置页](docs/screenshots/settings.png)
+- 一键生成完整 mihomo / Clash YAML：全局、sniffing、TUN、DNS、策略组、规则集；可复制或下载 `.yaml`。
+- **DNS 设置**：
+  - **Bettbox 方案**（默认）：按服务分家解析，国内域名直连解析，国外服务域名走各自代理组；DoH（`223.5.5.5`、`doh.pub` 等）、fake-ip 与 `nameserver-policy` / `fake-ip-filter`。
+  - **经典方案**：国内主解析 + 国外兜底校验。
+  - **hosts 优化**开关：修复 Google Play 下载、钉死 DoH 服务器地址。
+  - **内网域名**：每行一个（如 `hb.com` 自动规范为 `+.hb.com`，覆盖自身及子域名），写入 `nameserver-policy: system` 并加入 `fake-ip-filter`；格式不合法时整批拒绝、不保存并给出提示。
+- **TUN 设置**：启用 TUN、自动路由（auto-route）、严格路由（strict-route）、排除局域网网段（route-exclude-address），默认全开并联动置灰。
+  - 自动路由开启时写入 `route-exclude-address`，排除 RFC1918、CGNAT、回环、链路本地、组播/保留及 IPv6 本地网段（`10/8`、`100.64/10`、`127/8`、`169.254/16`、`172.16/12`、`192.168/16`、`224/4`、`240/4`、`::1/128`、`fc00::/7`、`fe80::/10`、`ff00::/8`），避免严格路由导致局域网、mDNS / SSDP 与内网 DNS 异常。
+  - 关闭 TUN 时只输出 `tun.enable: false`，仅系统代理生效。
 
-## 功能
+### 界面与数据
 
-- **添加节点**：粘贴分享链接自动解析（vless / vmess / trojan / hysteria2 / tuic / anytls / ss），解析结果会列出已识别的参数供核对；一次粘贴多条链接可批量添加；也可以手动填参数。被换行断开的长链接会自动拼回再解析，链接里混有空格也会先清理
-- **节点命名**：按「分组名|地点名|地址|端口」自动生成；添加时先按链接备注、再按域名后缀预填国家/地区，CDN 前置和纯 IP 无法确定出口国家时明确提示手动填，不乱猜
-- **节点管理**：节点列表可勾选多选、按当前筛选全选、批量删除；页面下滑后右下角出现回顶部浮窗按钮；导入或添加时，同一分组里已有的相同节点（同类型 + 地址 + 端口 + 账号凭据）会自动去重，并提示「X 个节点重复没有导入」
-- **节点转链接**：每个节点可复制成 v2rayN 分享链接；导出页还能一键复制全部节点链接或下载链接清单（.txt）
-- **订阅管理**：单个添加订阅链接（可改名、换链接、删除，链接默认打码显示）；导出配置时每个订阅生成一段 `proxy-providers`，节点自动进入手动选择与各地区策略组，同时生成一个与订阅同名的分组挂在「手动选择」下面，方便按订阅整体选用节点（订阅改名或删除后分组随之变化；订阅名与内置分组重名时跳过该分组，订阅本身照常生效）
-- **解析订阅**：把订阅链接粘到「导入订阅内容」框里点「解析订阅」，工具会直接联网拉取这条订阅，把里面的节点全部列出来，勾选后导入到指定分组。候选列表里点「一键检测国家」，会按服务器地址查 IP 地理位置、把显示为「未知」的节点自动改成所在国家/地区名；被 Cloudflare 等 CDN 前置的节点只能查到入口、定不了出口国家，会明确标注「CDN 前置，出口国家不确定」并保留未知，不乱猜；候选行里带地点输入框，自动定不了或定错的可以直接改，名字会实时更新，改好再勾选添加。Windows / Android 版走原生网络拉取，不受跨域限制；网页版若被订阅服务器跨域拦截，会明确提示改用下面的粘贴内容方式，不会假装成功
-- **导入订阅内容**：把订阅返回的 Base64 内容粘进来，会自动解码并解析成单个节点（标准 / 无填充 / URL 安全字母表 / 双层编码都能识别），解码后无论是链接列表还是 Clash YAML 都能解析，可逐个确认或一键全部添加；导入目标分组用下拉框选择已有分组，也可以直接新建分组——订阅里的节点从此也能单独复制回 v2rayN
-- **分组**：「分组」页上半部分是导出 YAML 里的**策略组**，采用 Bettbox 托管模式的分组方式（手动选择、香港/日本/美国/新加坡/台湾/德国/英国/韩国/澳大利亚/瑞士/荷兰地区组、其他节点），与 YAML 模板实时对应，只能查看每个组包含哪些节点，不能改名删除；导出的配置还包含默认代理、AI / YouTube / Google / Telegram / Netflix 等分流服务组、AdBlock 与双直连组（IPv4 优先 / IPv6 优先二选一）。下半部分是**自定义分组**，可新建、重命名（自动同步组内节点名）、删除，还能用「移动节点」把组内节点整组（或逐个勾选）迁移到另一个分组——订阅导入的一大组节点想换分组时不用一个个改。自定义分组导出时会生成真正的策略组，也能被分流规则选为目标，并挂在「手动选择」下面作为下级分组（组内节点只从分组进入、不再平铺在手动选择里，其余节点照常保留在手动选择中）。新节点默认放入内置的「全部节点」
-- **分流规则**：「分流规则」页管理导出 YAML 的 rules。默认 40 条规则来自 Bettbox 托管模式（规则集为 appshubcc/bett-rules：国内直连、广告拦截、AI 与各服务分流、IP 规则等）**完全锁定**，目标、顺序都不能改，保证不会误改坏；自己添加的规则完全自由，可删除、用 ↑↓ 任意调序、还能起个名字（名字会作为注释写进导出的 YAML），类型支持 RULE-SET / DOMAIN-SUFFIX / DOMAIN-KEYWORD / DOMAIN / IP-CIDR / GEOIP / MATCH，目标可选任意策略组或自定义分组
-- **导出配置**：生成完整 mihomo / Clash YAML（全局设置、嗅探、TUN、DNS、策略组、规则集），可下载 `.yaml` 或一键复制，直接导入 Clash Verge 等客户端。无订阅时导出的配置同样保证可正常导入
-- **备份**：全部数据可导出为 JSON 文件备份，换设备时导入恢复
-- **设置**：右上角齿轮进入独立设置页，可切换界面语言（简体中文、繁體中文、English、Русский、فارسی、日本語、한국어 共 7 种）、选择 DNS 方案（Bettbox 方案：按服务分家解析，国内域名直连解析、国外服务域名走各自的代理组解析；经典方案：国内主解析 + 国外兜底校验）与 hosts 优化开关（修复 Google Play 下载、钉死 DoH 服务器地址）、填写内网域名（每行一个，走系统 DNS 解析并跳过 fake-ip，格式如 hb.com 或 +.hb.com）、TUN 开关（启用 TUN、自动路由 auto-route、严格路由 strict-route、排除局域网网段 route-exclude-address）、选择地区组类型（手动选择 / 自动测速 / 故障转移，作用于 11 个地区组与「其他节点」：自动测速定时测速自动用最快的活节点，故障转移在节点失效后自动顺延到下一个活节点）、检查更新（启动时自动检查、发现新版弹窗提示；点「立即更新」直接在软件内下载安装包并调起安装（安装包保存到系统默认下载目录（Windows 的「下载」文件夹，与浏览器下载一致；同一版本已下载过时会直接安装、不重复下载；更新弹窗里可打开安装包所在文件夹手动运行）），只有软件内更新失败时才打开下载页；设置页也可手动检查；设置里可勾选「检查更新时包含预发布版」，默认不勾选，勾选后预发布版也能被检查到并在软件内下载安装）、查看关于与许可。所有操作结果都会在屏幕底部弹出悬浮提示，在页面任何位置都看得见
+- 7 种界面语言：简体中文、繁體中文、English、Русский、فارسی、日本語、한국어。
+- 所有操作结果以底部悬浮提示反馈；数据保存在浏览器 / 应用本地存储，可导出 JSON 备份并在新设备导入恢复。
+- 本地存储损坏保护：读取失败时先把原始数据另存为 `.corrupt.<时间戳>` 备份并提示，不会静默清空覆盖；旧字段加载时自动迁移。
 
-## 使用方法
+### 软件内更新与安装体验
 
-### 网页版（推荐先试这个，不用安装）
+- 桌面端应用内检查更新并下载安装包，**安装包保存到系统默认下载目录**（Windows 即「下载」文件夹，与浏览器下载一致），同一版本已下载且大小一致时跳过重复下载；更新日志保留在 `userData/updates/update.log`，不会往下载目录写日志；更新弹窗可直接打开安装包所在文件夹。
+- **Windows 安装界面明细**：展开安装明细框，安装前列举被旧版卸载程序移除的旧版文件，新版释放后逐条列出写入的新版文件（相对路径 + 大小），并给出删除/写入数量与体积汇总及安装收尾信息。
+- 策略组默认选择：FCM 默认「默认代理」（避免 `mtalk.google.com` 直连被阻断导致通知不可用），Apple 默认「直连」，组内保留全部选项。
 
-网页版就是仓库里的 `www/` 目录，把它放到任何能托管静态网页的地方即可：
+---
 
-### 🚀 一键部署（推荐）
+## 下载与安装
 
-点下面的按钮，会自动把本仓库克隆到你的 GitHub 账号并部署到 Cloudflare，全程不用敲命令（需要一个免费的 Cloudflare 账号）：
+到 [Releases 页](https://github.com/Vardven/node-yml-config-tool/releases) 下载：
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Vardven/node-yml-config-tool)
+| 系统 | 文件 | 说明 |
+| --- | --- | --- |
+| Windows | `*-x64-setup.exe` / `*-arm64-setup.exe` | 安装版，按架构普通电脑选 x64 |
+| Windows | `*-x64-portable.exe` / `*-arm64-portable.exe` | 免安装版，双击即用 |
+| Android | `app-release.apk` | **通用正式签名包，推荐**，可覆盖升级 |
+| Android | `app-arm64-v8a-release.apk` 等 | 按架构分包，功能一致 |
+| macOS | `*-arm64.dmg` / `*-x64.dmg` | Apple Silicon / Intel，拖入「应用程序」 |
 
-1. 点按钮后登录 Cloudflare，按提示授权它访问你的 GitHub
-2. 确认项目名称（可以改），点部署，等一两分钟
-3. 部署成功后会得到一个 `https://<项目名>.<你的子域>.workers.dev` 网址，打开就是网页版
-4. 手机上打开该网址，点浏览器菜单里的「添加到主屏幕」，就能当 App 用
+- **Windows**：exe 使用自签名证书签名（发布者 Vardven），首次运行若 SmartScreen 提示，点「更多信息 → 仍要运行」。
+- **Android**：首次安装需允许「安装未知应用」；`app-release.apk` 与分架构包使用同一正式签名，可覆盖升级。
+- **macOS**：未做苹果开发者签名，首次打开若提示无法验证开发者，在「访达 → 应用程序」中右键应用 → 打开；如仍被隔离，可执行 `xattr -dr com.apple.quarantine "/Applications/Clash YML 配置工具.app"`。
 
-**网页版怎么更新？** 一键部署是把代码**复制**一份到你自己的 GitHub 账号里，Cloudflare 只盯着你那份副本——原仓库发新版不会自动流进副本，所以不会自动更新。更新方法（先在工具里导出一份 JSON 备份更稳妥）：
+### 网页版
 
-1. 打开你 GitHub 里克隆的那份仓库，点 **Sync fork → Update branch**（把上游新版同步过来）
-2. Cloudflare 检测到副本更新后会自动重新部署，等 1~2 分钟，刷新页面就是新版（网址不变，浏览器里的数据还在）
-3. 如果仓库里没有 Sync fork 按钮，用 git 也行：`git remote add upstream https://github.com/Vardven/node-yml-config-tool.git` 然后 `git pull upstream main && git push`
+- **一键部署**：点 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button) 按钮授权后按提示部署，得到 `https://<项目名>.<子域>.workers.dev`，手机浏览器打开后可「添加到主屏幕」。
+- **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管，发布目录填 `www`。
+- **本地运行**：
 
-**方式一：手动部署到免费静态托管（有自己的网址，手机电脑都能开）**
+  ```bash
+  npm install
+  npm run serve     # 或直接打开 www/index.html
+  ```
 
-1. 注册一个静态托管服务，如 Cloudflare Pages、Vercel 或 Netlify（免费版即可）
-2. 新建项目，选择上传/导入本仓库（或直接上传 `www` 文件夹），发布目录填 `www`
-3. 部署完成后会得到一个网址，用浏览器打开就是网页版
-4. 手机上打开该网址后，点浏览器菜单里的「添加到主屏幕」，桌面上会出现图标，用起来和 App 一样
+> 网页版数据保存在当前浏览器本地存储，换浏览器/设备不会同步，请定期在「导出配置」页导出 JSON 备份。
 
-**方式二：只在自己电脑上用（不用部署）**
+### 基本流程
+
+1. **添加节点**：在「添加节点」页粘贴分享链接或手动填写，核对参数后选择分组添加。
+2. **添加/解析订阅**：在「订阅」页添加订阅链接；或粘贴订阅链接 / Base64 内容解析后挑选节点导入。
+3. **整理分组**：在「分组」页查看策略组成员，新建自定义分组并使用「移动节点」整理。
+4. **调整规则**（可选）：在「分流规则」页追加或调整自定义规则。
+5. **导出配置**：在「导出配置」页复制或下载 YAML，导入 Clash Verge / mihomo 使用。
+6. **备份**：换设备前导出 JSON 备份。
+
+---
+
+## 隐私
+
+- **默认完全为空**：不含任何预置节点、订阅或账号数据；首次打开时节点、订阅、自定义分组均为 0。
+- 所有数据只保存在使用者本机（`localStorage` / 应用本地数据），不上传任何服务器。
+- 软件内检查更新、拉取订阅时才访问对应 GitHub / 订阅地址。
+
+---
+
+## 版本控制与发布流程
+
+本项目自 **1.0.0** 起采用清晰的分支与发布规范：
+
+### 版本号规范（SemVer）
+
+版本号格式为 `MAJOR.MINOR.PATCH`：
+
+- **MAJOR**：不兼容的重大变更（如数据格式或导出结构不兼容）；
+- **MINOR**：向后兼容的新增功能；
+- **PATCH**：向后兼容的问题修复与优化。
+
+`1.0.0` 为整合基线：此前 `1.0.x` 的各次迭代（功能、审计修复、策略组默认值、更新下载目录、安装明细等）已全部并入 `1.0.0`，后续不再保留旧版本发布历史，按新版本号递增。版本号在 `package.json`、`www/js/app.js`（`APP_VERSION`）、`www/index.html` 三处同步，发布时以 `vX.Y.Z` 标签为准。
+
+### 分支与 PR 审计
+
+```text
+main                 受保护的主线，始终保持可发布状态
+└─ feature/<主题>    新功能
+└─ fix/<主题>        缺陷修复
+└─ release/<版本>    版本整合与文档更新
+```
+
+- **禁止直接向 `main` 推送**：所有改动（包括功能、修复、文档、依赖与配置）一律在独立分支完成。
+- 分支完成后推送并创建 **Pull Request**，在 PR 中说明改动内容、影响范围与测试结果。
+- **合并前必须完成代码审计**：至少核对逻辑正确性、边界情况、安全性（防泄漏/输入校验）、旧数据兼容性与测试覆盖，确认 `npm test` 全部通过。
+- 审计通过后再合并到 `main`（建议 Squash Merge，保持主线提交清晰）；审计中发现问题的 PR 不予合并。
+
+### 发布流程
+
+1. 更新版本号（`package.json`、`www/js/app.js`、`www/index.html`）与 `CHANGELOG.md`；
+2. 在分支提交、PR 描述中附测试结果，完成审计后合并到 `main`；
+3. **询问确认后再发布**：确认发布后创建并推送 `vX.Y.Z` 标签；
+4. GitHub Actions 自动构建 Windows（NSIS + Portable）、macOS（DMG）、Android（APK）并上传到对应 Release；
+5. 发布说明（Release Notes）写清新增功能、修复项、升级注意事项与版本控制说明；
+6. 常规改动的发布节奏与批量方式由维护者确认，避免逐条小改动频繁发版。
+
+版本历史记录见 [CHANGELOG.md](CHANGELOG.md)；1.0.0 发布说明见 [docs/release-notes-v1.0.0.md](docs/release-notes-v1.0.0.md)。
+
+---
+
+## 本地开发与构建
 
 ```bash
 npm install
-npm run serve
-# 浏览器打开 http://localhost:8080
+npm run serve       # 网页版本地调试
+npm start           # Electron 桌面版调试
+npm test            # 运行回归测试（tests/regression.test.js）
+npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
-或者直接双击打开 `www/index.html` 也能用（推荐用上面的本地服务器方式，数据保存更稳定）。
+- 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、TUN 开关与局域网排除、策略组默认项等 **29 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供。
 
-> 注意：网页版的数据保存在**当前浏览器**的本地存储里。换浏览器、换设备或清掉浏览器数据，数据不会自动跟过去；请定期用「导出配置」页的**导出备份（JSON）**保存数据，换地方时再导入。
+### 签名说明
 
-### Windows 版
+- **Windows**：自签名证书（通过仓库 Secrets `WINDOWS_CSC_LINK` / `WINDOWS_CSC_KEY_PASSWORD` 注入）；fork 后无 Secrets 时产出未签名安装包，功能不受影响。
+- **Android**：正式 keystore 通过 Secrets 注入；无 Secrets 时请只分发 debug 版，勿分发未签名 release 版。
+- **macOS**：不做代码签名，DMG 未签名。
 
-到仓库的 [Releases](https://github.com/Vardven/node-yml-config-tool/releases) 页下载最新版，按电脑架构选（普通电脑都是 x64；ARM 架构的 Windows 设备选 ARM64）：
-
-- `node-yml-config-tool-<版本>-x64-setup.exe` / `-arm64-setup.exe`：安装版，装完从开始菜单打开
-- `node-yml-config-tool-<版本>-x64-portable.exe` / `-arm64-portable.exe`：免安装版，双击即用
-
-exe 已做代码签名（自签名证书，发布者 Vardven）；因证书为自签名，首次运行如遇 SmartScreen 提示，点「更多信息 → 仍要运行」。
-
-### Android 版
-
-同样在 [Releases](https://github.com/Vardven/node-yml-config-tool/releases) 页下载：
-
-- `app-release.apk`：**通用版正式签名包，推荐装这个**，不挑架构，以后出新版可直接覆盖升级，不用卸载
-- `app-arm64-v8a-release.apk` / `app-armeabi-v7a-release.apk` / `app-x86_64-release.apk`：按架构分开的正式签名包，包体略小，功能完全一样。现在的手机基本都是 ARMv8（arm64-v8a）；老设备选 ARMv7；模拟器多为 x64。不确定就下通用版
-- `app-debug.apk`：调试版，也可安装
-
-安装时如系统提示，需要允许「安装未知应用」。下载的 YAML / 备份文件点保存时会弹出系统文件管理器，自己选位置存。v1.0.13 起系统设置里显示的版本号与实际版本一致（此前一直显示模板默认值 1.0，实际功能不受影响）。
-
-### macOS 版
-
-同样在 [Releases](https://github.com/Vardven/node-yml-config-tool/releases) 页下载：
-
-- `node-yml-config-tool-<版本>-arm64.dmg`：Apple Silicon（M1 / M2 / M3 / M4 芯片）
-- `node-yml-config-tool-<版本>-x64.dmg`：Intel 芯片
-
-打开 dmg 把应用拖进「应用程序」即可。**注意：macOS 版没有苹果开发者签名**，首次打开如果提示「无法打开，因为无法验证开发者」或应用已损坏，在「访达 → 应用程序」里**右键点应用 → 打开**，在弹窗里再点「打开」；还不行的话在终端执行：
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Clash YML 配置工具.app"
-```
-
-之后就能正常打开。
-
-### 基本流程（各版本都一样）
-
-1. **加节点**：「添加节点」页粘贴分享链接（可一次多条），核对解析出的参数和地点，选好分组后添加；没有链接也可以手动填
-2. **加订阅**：「订阅」页添加订阅链接，导出配置时整份引用；想把订阅里的节点拆出来单独用，在同页粘贴订阅链接点「解析订阅」拉取后勾选导入，或把订阅的 Base64 内容粘进来解码导入
-3. **理分组**：「分组」页查看每个策略组实际包含哪些节点；建自己的分组整理节点，整组换分组用「移动节点」
-4. **调规则**（可选）：「分流规则」页添加自己的规则（如让某个域名直连），默认规则不用管
-5. **导出用**：「导出配置」页下载 YAML，导入 Clash Verge / mihomo 等客户端使用；想回 v2rayN，就在节点上点「复制链接」或导出全部节点链接
-6. **备份**：换设备前在「导出配置」页导出 JSON 备份，新设备上导入
-
-## 隐私：默认完全为空
-
-**本工具不含任何预置数据。** 首次打开时节点 0 个、订阅 0 个、自定义分组 0 个（只有内置的「全部节点」和模板自带的策略组与默认规则），没有任何示例账号、服务器或订阅地址。所有数据只保存在使用者自己设备本地，不上传到任何服务器。把它发给别人用，对方打开也是空白的，只能填他们自己的节点和订阅。
-
-## 本地开发与打包
-
-```bash
-npm install
-npm run serve   # 网页版本地调试 http://localhost:8080
-npm start       # 桌面版调试运行（Electron）
-```
-
-打包不用在自己电脑上做：仓库带了三份 GitHub Actions 配置，推送 `v` 开头的标签（如 `v1.0.14`）会自动打包，并把 exe、apk 和 dmg 挂到对应的 Release 里；也可以在 Actions 页手动触发（产物在运行记录的 Artifacts 里）。打包时会自动把 `package.json` 里的版本号写入安卓 APK 的 versionName / versionCode（versionCode 按 主×10000＋次×100＋修 计算，分架构包再按架构加权），各端版本号始终一致。
-
-签名说明：
-
-- **Windows**：exe 用自签名证书签名（发布者 Vardven），能防篡改，但不是受系统信任的商业证书，SmartScreen 仍可能提示，按上文方法放行即可。签名材料通过仓库 Secrets 注入，fork 本项目的人没有这些 Secrets 时打出的是未签名版本，功能不受影响
-- **Android**：`app-release.apk` 用正式 keystore 签名，可覆盖升级；keystore 通过仓库 Secrets 注入。没有 Secrets 时请分发 debug 版，不要分发未签名的 release 版（装不上）。keystore 务必妥善保管，丢了就无法给老用户发覆盖升级包
+---
 
 ## 项目结构
 
 ```text
 .
-├── www/                        # 网页应用本体（无构建步骤，三端共用）
+├── www/                        # 网页应用本体（无构建步骤，多端共用）
 │   ├── index.html
 │   ├── css/style.css
-│   ├── js/core.js              # 核心逻辑：链接解析 / 分享链接生成 / 订阅解析 / YAML 生成
-│   ├── js/app.js               # 界面与本地存储
+│   ├── js/core.js              # 核心逻辑：解析 / 链接生成 / 订阅解析 / YAML 生成 / 校验
+│   ├── js/app.js               # 界面与本地存储、更新检查
 │   ├── js/i18n.js              # 7 种界面语言词典
-│   ├── manifest.webmanifest    # 可安装到主屏幕的配置
+│   ├── manifest.webmanifest
 │   └── icon.svg
 ├── electron/
-│   ├── main.js                 # Electron 主进程（原生拉取订阅、软件内更新下载）
+│   ├── main.js                 # Electron 主进程：原生拉取、应用内更新下载
 │   └── preload.js
 ├── plugins/
-│   ├── capacitor-save-as/      # 本地 Capacitor 插件：安卓保存文件时调系统另存为对话框
-│   └── capacitor-apptools/     # 本地 Capacitor 插件：安卓软件内更新（取设备架构、调系统安装器）
-├── capacitor.config.json       # Capacitor 配置（webDir = www，已启用原生 HTTP 拉取）
-├── package.json                # 依赖、脚本、electron-builder 打包配置
-├── wrangler.jsonc              # Cloudflare 一键部署配置（静态资源指向 www）
-├── docs/screenshots/           # README 截图（演示数据）
+│   ├── capacitor-save-as/      # 安卓系统另存为对话框
+│   └── capacitor-apptools/     # 安卓应用内更新（设备架构、安装器）
 ├── build/
-│   └── icon.png                # 桌面应用图标（1024×1024）
-├── .github/workflows/
-│   ├── build-windows.yml       # 云端打 Windows exe（x64 + ARM64）
-│   ├── build-android.yml       # 云端打安卓 apk（自动写入版本号、按架构分包）
-│   └── build-macos.yml         # 云端打 macOS dmg（x64 + Apple Silicon，未签名）
-├── LICENSE                     # CC BY-NC-SA 4.0
+│   ├── icon.png                # 应用图标
+│   └── installer-details.nsh   # Windows NSIS 安装/卸载逐文件明细
+├── tests/
+│   └── regression.test.js      # 回归测试（29 项）
+├── docs/
+│   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
+│   └── screenshots/            # 截图（演示数据）
+├── .github/workflows/          # Windows / macOS / Android 云端构建发布
+├── capacitor.config.json
+├── package.json                # 依赖、脚本、electron-builder 配置
+├── wrangler.jsonc              # Cloudflare 一键部署配置
+├── CHANGELOG.md
+├── LICENSE
 └── README.md
 ```
 
-安卓的 `android/` 工程文件夹**不包含在源码里**，是打包时由 `npx cap add android` 现场生成的，已写进 `.gitignore`，这是正常现象。
+> 安卓 `android/` 目录不包含在源码中，由构建流程 `npx cap add android` 现场生成并已写入 `.gitignore`，属正常现象。
+
+---
 
 ## 分组与规则来源
 
-本工具导出配置的**代理分组方式与分流规则来自 [Bettbox](https://github.com/appshubcc/Bettbox) 托管模式的内置脚本**（其默认开关下的分组结构与规则顺序），规则集文件来自 [appshubcc/bett-rules](https://github.com/appshubcc/bett-rules)，Bettbox 脚本的源流为 [AIsouler/MyClash](https://github.com/AIsouler/MyClash)，分组图标为 Qure 风格 SVG 图标集。在此向上述项目的作者表示感谢。本工具只是把该方案静态化到导出的 YAML 里，与 Bettbox 项目没有隶属关系。导出的 DNS 默认也采用该脚本的方案（按服务分家解析，含其 hosts 条目），可在设置页切换为经典方案、关闭 hosts 优化、填写内网域名或调整 TUN 开关（启用 TUN、自动路由、严格路由、排除局域网网段，默认全开）。
+本工具导出配置的代理分组方式与分流规则来自 **[Bettbox](https://github.com/appshubcc/Bettbox) 托管模式**内置脚本，规则集来自 [appshubcc/bett-rules](https://github.com/appshubcc/bett-rules)，Bettbox 脚本源流为 [AIsouler/MyClash](https://github.com/AIsouler/MyClash)，分组图标为 Qure 风格 SVG 图标集。本工具仅将其静态化到导出的 YAML 中，与 Bettbox 项目无隶属关系。DNS 方案同样基于该脚本思路，可在设置页切换/调整。
+
+---
 
 ## 免责声明
 
 - 本工具仅供**网络测试与学习研究**使用，禁止用于任何违反所在国家或地区法律法规的用途。
-- 使用者下载本工具后，须在 **24 小时内删除**；继续使用即视为已充分了解并同意本声明的全部内容。
-- 本工具按「现状」提供，作者不对其可用性、稳定性及适用性作任何明示或默示的担保。
-- 因使用或无法使用本工具造成的任何直接或间接损失（包括但不限于数据丢失、账号封禁、网络中断等），作者概不负责；使用者须自行承担使用本工具的全部风险与后果。
-- 使用者应自行确保其使用行为符合所在国家或地区的法律法规；如因使用者违反相关规定产生任何责任，由使用者自行承担，与作者无关。
+- 使用者下载本工具后，须在 **24 小时内删除**；继续使用即视为已充分了解并同意本声明全部内容。
+- 本工具按「现状」提供，作者不对可用性、稳定性及适用性作任何明示或默示担保。
+- 因使用或无法使用本工具造成的任何直接或间接损失，作者概不负责；使用者须自行承担全部风险与后果。
+- 使用者应自行确保使用行为符合所在国家或地区法律法规，因违规产生的责任由使用者自行承担，与作者无关。
 
 ## 许可证
 
-CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享），见 [LICENSE](LICENSE)。
-
-简单说：可以免费使用、查看和修改源码，但**不得用于商业用途**；使用或修改必须**注明原作者 Vardven 及本仓库地址**；修改后的版本必须以**相同协议**公开发布。
+[CC BY-NC-SA 4.0](LICENSE)（署名-非商业性使用-相同方式共享）：可免费使用、查看与修改源码，但**不得用于商业用途**；使用或修改必须**注明原作者 Vardven 及本仓库地址**，修改后的版本须以**相同协议**公开发布。
 
 作者：Vardven
-
-## ⭐ Star 趋势
-
-[![Star History Chart](https://api.star-history.com/svg?repos=Vardven/node-yml-config-tool&type=Date)](https://star-history.com/#Vardven/node-yml-config-tool&Date)
 
 ## 社区
 
