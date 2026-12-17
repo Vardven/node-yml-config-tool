@@ -1,4 +1,6 @@
 ﻿; 安装/卸载明细：展开列表 + 实时逐文件明细。
+!ifndef YML_DETAILS_INCLUDED
+!define YML_DETAILS_INCLUDED
 ;
 ; electron-builder 默认把程序打包成 7z 解压到临时目录，再用整目录 CopyFiles
 ; 复制到安装目录，并在非静默安装时 SetDetailsPrint none 关闭明细打印，所以安装
@@ -312,6 +314,17 @@ Function YmlCopyExtractedTree
     DetailPrint "复制新版文件时出错，将重试……"
   ${EndIf}
 
+  ; 清理扫描阶段的临时变量：portable 构建不会展开 customInit 宏，这里赋值也能避免 NSIS -WX 报 6001（变量未使用）
+  StrCpy $gYmlListFile ""
+  StrCpy $gYmlBaseDir ""
+  StrCpy $gYmlListPrefix ""
+  StrCpy $gYmlListCount 0
+  StrCpy $gYmlListBytes 0
+  StrCpy $gYmlOldScanDir ""
+  StrCpy $gYmlOldListFile ""
+  ; portable 下 customInit 不展开：对旧版统计变量做一次无副作用写操作，满足 NSIS 变量使用检查
+  IntOp $gYmlOldCount $gYmlOldCount + 0
+  IntOp $gYmlOldBytes $gYmlOldBytes + 0
   Pop $R1
   Pop $R0
   ${If} $gYmlCopyFail == 0
@@ -340,3 +353,4 @@ FunctionEnd
   SetDetailsPrint both
   DetailPrint "正在卸载 ${PRODUCT_NAME} ${VERSION}：程序文件已从 $INSTDIR 移除，用户数据保留。"
 !macroend
+!endif ; YML_DETAILS_INCLUDED
