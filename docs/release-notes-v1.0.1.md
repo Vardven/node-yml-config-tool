@@ -36,6 +36,13 @@
 - **隐私例外**：`nameserver-policy` 补齐 `"*": system`、`rule-set:private: system` 与用户填写的内网域名；`fake-ip-filter` 与 Bettbox 方案共用完整列表（含 LAN/私有域名、服务域名与用户内网域名）。
 - 两种 DNS 方案均输出 `cn`、`fakeip_filter`、`connectcheck` 规则集供引用，保证经典方案配置可直接通过 `mihomo -t` 校验。
 
+### 5. Windows 安装界面：逐文件实时明细
+
+- 新增 `scripts/patch-nsis.js`（npm `postinstall` 自动执行，幂等；`electron-builder` 在 `package.json` 中锁定 `24.13.3`），把 electron-builder NSIS 模板中「7z 解压到临时目录后整目录 `CopyFiles /SILENT`」替换为 `YmlCopyExtractedTree` 逐文件复制。
+- 安装阶段每个文件复制完成即向明细框输出 `[写入新版] 相对路径 [大小]`，不再等全部释放完成后集中输出；旧版文件删除清单在同一阶段列出，复制完成后输出数量/体积汇总。
+- 复制失败保留 NSIS 错误标志，沿用模板的重试/回退机制；旧数据迁移与安装路径逻辑不变。
+- 实机验证：本地构建安装包后静默安装到临时目录（75 个文件、259.7MB，与 `win-unpacked` 文件逐一比对 74 项一致）、再次运行覆盖升级、静默卸载后无残留快捷方式/注册表项/安装目录。
+
 ---
 
 ## 升级与兼容性
@@ -49,8 +56,9 @@
 
 ## 回归测试
 
-`npm test`：**33 项全部通过**（含 `mihomo -t` 综合校验 3 项）：
-- 新增 10.1–10.4：SHA-256 校验模块、digest 传递与强制校验链路、MATCH 死规则（默认 39 条/生成截断/计数）、订阅不再强制 `skip-cert-verify`；
+`npm test`：**34 项全部通过**（含 `mihomo -t` 综合校验 3 项）：
+- 新增 10.1–10.4：SHA-256 校验模块、digest 传递与强制校验链路、MATCH 死规则（默认 39 条/生成截断/计数/旧数据清理）、订阅不再强制 `skip-cert-verify`；
+- 新增 11.1：NSIS 逐文件实时明细（模板补丁脚本、复制函数、版本锁定与 postinstall 配置）；
 - 重写 6.3：经典 DNS 防泄漏结构与无明文服务器检查；
 - 综合.3（关闭 TUN + 关闭 hosts + 经典方案 + 内网域名）通过 `mihomo -t` 校验。
 

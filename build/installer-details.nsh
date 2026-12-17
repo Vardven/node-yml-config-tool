@@ -1,14 +1,16 @@
-﻿; 安装/卸载明细：展开列表 + 逐文件明细。
+﻿; 安装/卸载明细：展开列表 + 实时逐文件明细。
 ;
-; electron-builder 的默认 NSIS 模板把程序打包成 7z 整包解压，并在安装段开头执行
-; SetDetailsPrint none 关闭明细打印，所以以前安装界面里看不到文件级操作。
-; 这里通过模板预留的钩子补上：
+; electron-builder 默认把程序打包成 7z 解压到临时目录，再用整目录 CopyFiles
+; 复制到安装目录，并在非静默安装时 SetDetailsPrint none 关闭明细打印，所以安装
+; 界面看不到逐文件操作。这里配合 scripts/patch-nsis.js 的模板补丁实现：
 ;   1) customHeader：强制展开安装/卸载明细框（ShowInstDetails show）。
 ;   2) customInit（.onInit 内、卸载旧版本之前）：递归扫描旧安装目录，把旧版
-;      文件清单写到临时文件，供后面在明细框里列出「被删除的旧版文件」。
-;   3) customFiles_x64 / customFiles_arm64 / customFiles_ia32（新版文件释放完成
-;      后立即执行）：重新打开 SetDetailsPrint both，打印旧版文件删除清单、新版
-;      文件写入清单（含每个文件的大小）与数量汇总。
+;      文件清单写到临时文件，供安装阶段列出「已删除的旧版文件」。
+;   3) YmlCopyExtractedTree（补丁替换模板中的整目录 CopyFiles 调用）：
+;      - 输出旧版文件删除清单；
+;      - 把 7z 临时解压目录逐文件复制到安装目录，每写入一个文件立即在明细框
+;        打印「[写入新版] 相对路径 [大小]」，并按文件大小提示进度；
+;      - 末尾打印文件数量/体积汇总；失败时保留错误标志供模板重试。
 ;   4) customInstall：安装收尾汇总（快捷方式、卸载信息等）。
 ;   5) customUnInstall：卸载时展开明细并输出卸载说明。
 !include "LogicLib.nsh"
@@ -25,6 +27,9 @@ Var /GLOBAL gYmlOldCount
 Var /GLOBAL gYmlOldBytes
 Var /GLOBAL gYmlNewCount
 Var /GLOBAL gYmlNewBytes
+Var /GLOBAL gYmlSrcRoot
+Var /GLOBAL gYmlDstRoot
+Var /GLOBAL gYmlCopyFail
 !endif
 
 !macro customHeader
@@ -171,75 +176,151 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-; 新版文件释放完成后输出逐文件明细（旧版删除 + 新版写入）
-Function YmlShowInstallDetails
+; 递归逐文件复制 7z 临时解压目录到安装目录，并实时打印每个写入的文件
+; 参数（栈顶）：相对子目录；首次调用传 ""
+Function YmlCopyDir
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  Push $R8
+  Push $R9
+
+  ${If} $gYmlCopyFail != 0
+    Goto yml_copy_exit
+  ${EndIf}
+
+  ${If} $R0 == ""
+    StrCpy $R1 "$gYmlSrcRoot\*.*"
+  ${Else}
+    StrCpy $R1 "$gYmlSrcRoot\$R0\*.*"
+  ${EndIf}
+  FindFirst $R2 $R3 "$R1"
+  yml_copy_loop:
+    StrCmp $R3 "" yml_copy_done
+    StrCmp $R3 "." yml_copy_next
+    StrCmp $R3 ".." yml_copy_next
+    ${If} $gYmlCopyFail != 0
+      Goto yml_copy_done
+    ${EndIf}
+    ${If} $R0 == ""
+      StrCpy $R4 "$R3"
+    ${Else}
+      StrCpy $R4 "$R0\$R3"
+    ${EndIf}
+    StrCpy $R5 "$gYmlSrcRoot\$R4"
+
+    System::Call 'kernel32::GetFileAttributes(t "$R5") i .R1'
+    IntCmp $R1 -1 yml_copy_file
+    IntOp $R1 $R1 & 0x10
+    IntCmp $R1 0 yml_copy_file
+    ; 目录：先建目标目录再递归处理子项
+    CreateDirectory "$gYmlDstRoot\$R4"
+    Push $R4
+    Call YmlCopyDir
+    Pop $R4
+    Goto yml_copy_next
+
+  yml_copy_file:
+    ${If} $R0 == ""
+      StrCpy $R6 "$gYmlDstRoot"
+    ${Else}
+      StrCpy $R6 "$gYmlDstRoot\$R0"
+    ${EndIf}
+    FileOpen $R7 "$R5" r
+    FileSeek $R7 0 END $R8
+    FileClose $R7
+    ClearErrors
+    CopyFiles /SILENT "$R5" "$R6"
+    IfErrors yml_copy_file_failed
+    IntOp $gYmlNewBytes $gYmlNewBytes + $R8
+    IntOp $gYmlNewCount $gYmlNewCount + 1
+    Push $R8
+    Call YmlFormatSize
+    Pop $R8
+    DetailPrint "  [写入新版] $R4  [$R8]"
+    Goto yml_copy_next
+
+  yml_copy_file_failed:
+    StrCpy $gYmlCopyFail 1
+    DetailPrint "  [写入失败] $R4"
+
+  yml_copy_next:
+    ClearErrors
+    FindNext $R2 $R3
+    Goto yml_copy_loop
+  yml_copy_done:
+    FindClose $R2
+  yml_copy_exit:
+  Pop $R9
+  Pop $R8
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
+FunctionEnd
+
+; 被补丁后的模板在 7z 解压完成后调用：输出旧版文件删除清单，逐文件复制新版并
+; 实时打印每个文件与汇总；全部成功时清除错误标志，失败时设置错误标志供模板重试。
+Function YmlCopyExtractedTree
   Push $R0
   Push $R1
 
   SetDetailsPrint both
   DetailPrint "=================================================="
-  DetailPrint "安装目录：$INSTDIR"
+  DetailPrint "安装目录：$OUTDIR"
   ${If} $gYmlOldCount > 0
-    DetailPrint "旧版本处理：安装前在 $gYmlOldScanDir 发现 $gYmlOldCount 个旧版文件，"
-    DetailPrint "            旧版卸载程序已将其整体移除，下方为旧版文件清单与新版写入清单。"
-    DetailPrint "            用户数据保存在 %APPDATA% 名下，不受升级影响。"
-  ${Else}
-    DetailPrint "旧版本处理：未在 $gYmlOldScanDir 发现旧版文件，本次为全新安装。"
-  ${EndIf}
-  DetailPrint ""
-
-  ; 扫描刚释放到安装目录的新版文件
-  StrCpy $gYmlListFile "$TEMP\node-yml-config-tool-new-files.txt"
-  Delete "$gYmlListFile"
-  StrCpy $gYmlBaseDir "$INSTDIR"
-  StrCpy $gYmlListPrefix "  [写入新版] "
-  StrCpy $gYmlListCount 0
-  StrCpy $gYmlListBytes 0
-  Push ""
-  Call YmlScanDir
-  Pop $R0
-  StrCpy $gYmlNewCount $gYmlListCount
-  StrCpy $gYmlNewBytes $gYmlListBytes
-
-  ${If} $gYmlOldCount > 0
-    DetailPrint "---------------- 旧版文件（已删除） ----------------"
+    DetailPrint "旧版本处理：$gYmlOldCount 个旧版文件已由旧版卸载程序移除："
     Push "$gYmlOldListFile"
     Call YmlPrintList
     Pop $R1
+    DetailPrint "            用户数据保存在 %APPDATA% 名下，不受升级影响。"
+  ${ElseIf} $gYmlOldCount == 0
+    DetailPrint "旧版本处理：未发现旧版文件，本次为全新安装。"
+  ${EndIf}
+  DetailPrint "---------------- 正在写入新版文件 ----------------"
+
+  StrCpy $gYmlSrcRoot "$PLUGINSDIR\7z-out"
+  StrCpy $gYmlDstRoot "$OUTDIR"
+  StrCpy $gYmlNewCount 0
+  StrCpy $gYmlNewBytes 0
+  StrCpy $gYmlCopyFail 0
+  Push ""
+  Call YmlCopyDir
+  Pop $R0
+
+  ${If} $gYmlCopyFail == 0
+    Push $gYmlOldBytes
+    Call YmlFormatSize
+    Pop $R0
+    Push $gYmlNewBytes
+    Call YmlFormatSize
+    Pop $R1
+    DetailPrint "--------------------------------------------------"
+    DetailPrint "文件汇总：删除旧版 $gYmlOldCount 个（约 $R0），写入新版 $gYmlNewCount 个（约 $R1）。"
+    DetailPrint "=================================================="
+    Delete "$gYmlOldListFile"
+  ${Else}
+    DetailPrint "复制新版文件时出错，将重试……"
   ${EndIf}
 
-  DetailPrint "---------------- 新版文件（已写入） ----------------"
-  Push "$gYmlListFile"
-  Call YmlPrintList
-  Pop $R1
-
-  Push $gYmlOldBytes
-  Call YmlFormatSize
-  Pop $R0
-  Push $gYmlNewBytes
-  Call YmlFormatSize
-  Pop $R1
-  DetailPrint "--------------------------------------------------"
-  DetailPrint "文件汇总：删除旧版 $gYmlOldCount 个（约 $R0），写入新版 $gYmlNewCount 个（约 $R1）。"
-  DetailPrint "=================================================="
-
-  Delete "$gYmlOldListFile"
-  Delete "$gYmlListFile"
   Pop $R1
   Pop $R0
+  ${If} $gYmlCopyFail == 0
+    ClearErrors
+  ${Else}
+    SetErrors
+  ${EndIf}
 FunctionEnd
 !endif ; BUILD_UNINSTALLER
-
-; 各架构的模板钩子：新版文件释放后立即输出明细
-!macro customFiles_x64
-  Call YmlShowInstallDetails
-!macroend
-!macro customFiles_arm64
-  Call YmlShowInstallDetails
-!macroend
-!macro customFiles_ia32
-  Call YmlShowInstallDetails
-!macroend
 
 !macro customInstall
   SetDetailsPrint both
