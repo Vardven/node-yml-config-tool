@@ -37,6 +37,12 @@
 - 支持**自定义分组**：新建、重命名（同步组内节点名）、删除、整组或逐个「移动节点」；导出时生成真正的策略组并挂在「手动选择」下，也可被自定义规则选为目标。
 - 分组名 / 订阅名统一校验：拒绝内置保留名（如 `全部节点`、`DIRECT`、`REJECT`、`GLOBAL`、内置策略组名等）与 YAML 特殊字符，并与内置分组互斥重名。
 
+### 分流预览与拖动排序
+
+- **实时预览**：「分流预览」页实时展示导出配置中的**全部 30+ 个分流组/策略组**（默认代理、手动选择、自定义分组、订阅分组、14 个服务组、AdBlock、直连、11 个地区组、其他节点）及其成员：地区组/自定义组/手动选择显示实际节点列表，服务组显示可选成员与默认项，订阅分组标注由客户端加载；节点增删改、分组移动、订阅变化后即时刷新。
+- **拖动调整分组顺序**：拖动分组卡片左侧的 ⋮⋮ 手柄调整 `proxy-groups` 顺序，顺序保存在本地 `settings.groupOrder`，并随 YAML 导出。
+- **拖动调整节点顺序**：拖动节点前的 ⋮⋮ 手柄调整该组内节点顺序；只重排这些节点在 `state.nodes` 中占用的位置，写入导出 YAML 的 `proxies` 顺序，因此影响所有按节点筛选的分组（地区组、自定义组、其他节点、手动选择）以及 `url-test` / `fallback` 的尝试顺序，其余节点位置不变。
+
 ### 分流规则
 
 - 内置 **39 条** Bettbox 默认规则（规则集 `appshubcc/bett-rules`）完全锁定，目标与顺序不可修改，防止误改；原内置规则里排在 `MATCH` 之后、永不生效的一条死规则已移除。
@@ -45,7 +51,8 @@
 
 ### 配置导出与防泄漏
 
-- 一键生成完整 mihomo / Clash YAML：全局、sniffing、TUN、DNS、策略组、规则集；可复制或下载 `.yaml`。
+- 一键生成完整 mihomo / Clash YAML：全局、sniffing、TUN、DNS、策略组、规则集；本地节点与订阅（`proxy-providers`）合并成一份统一配置，可复制或下载 `.yaml` 导入 Clash Verge / mihomo 使用。
+- 网页版可免费部署到 Cloudflare Workers / Pages（静态 `www/`），在浏览器里导入节点、订阅并实时预览分组、导出统一配置；数据保存在当前浏览器本地。
 - **DNS 设置**：
   - **Bettbox 方案**（默认）：按服务分家解析，国内域名直连解析，国外服务域名走各自代理组；DoH（`223.5.5.5`、`doh.pub` 等）、fake-ip 与 `nameserver-policy` / `fake-ip-filter`。
   - **经典方案**：国内主解析 + 国外兜底校验，并做了防泄漏加固——仅监听 `127.0.0.1:53`、`default-nameserver` 与国内 `nameserver` 使用 IP 型 DoH（无明文 UDP 引导）、`fallback` 全部为加密 DNS 且经「默认代理」查询、节点/直连域名由国内 DoH 直连解析；`fake-ip-filter` 与 `nameserver-policy` 同样包含 LAN/私有域名及内网域名例外。
@@ -170,7 +177,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细等 **34 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序等 **37 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -206,7 +213,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（34 项）
+│   └── regression.test.js      # 回归测试（37 项）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）

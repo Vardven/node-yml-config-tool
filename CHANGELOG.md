@@ -13,7 +13,8 @@
 - **桌面端更新包 SHA-256 校验**：新增 `electron/update-verify.js`，`download-update` / `update-downloaded` 强制接收并校验 Release 附件的 `asset.digest`（`sha256:<hex>`）；下载先写 `.part`，校验通过才重命名并启动安装程序；已存在的同名文件复用前重新计算哈希；`digest` 缺失/非法/不匹配一律拒绝启动并回退到 Releases 下载页；`preload.js`、`www/js/app.js` 同步传递 `asset.digest`，`update.log` 记录校验结果。
 - **经典 DNS 方案防泄漏加固**：`listen` 改为仅本机 `127.0.0.1:53`；`default-nameserver` 改为 IP 型 DoH（`223.5.5.5`、`1.12.12.12#DIRECT`），不再使用明文 UDP；`nameserver` 改为 IP 型 DoH 直连，`fallback` 全部为加密 DNS（DoH/DoT）并指定 `#默认代理`，不再包含明文 `8.8.8.8`/`8.8.4.4` 或直连境外 DNS；新增 `proxy-server-nameserver` / `direct-nameserver`（国内 DoH 直连）及 `direct-nameserver-follow-policy`；`nameserver-policy` 补 `"*": system` 与 `rule-set:private: system`，`fake-ip-filter` 补齐 LAN/私有/服务域名过滤；`cn` / `fakeip_filter` / `connectcheck` 规则集在两种 DNS 方案下均输出以供引用。
 - **Windows 安装界面逐文件实时明细**：新增 `scripts/patch-nsis.js`（npm `postinstall` 自动执行，幂等；`electron-builder` 锁定 `24.13.3`），将模板中 7z 解压后的整目录 `CopyFiles /SILENT` 替换为 `YmlCopyExtractedTree`：逐文件复制到安装目录，每写入一个文件立即在明细框打印 `[写入新版] 相对路径 [大小]` 并更新进度，复制完成后输出汇总；旧版文件删除清单在同一阶段列出；复制失败保留错误标志供模板重试。移除原先「解压完成后统一扫描再输出」的旧实现。
-- 回归测试新增 10.1–10.4、11.1（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验、NSIS 逐文件明细补丁），并重写 6.3 经典 DNS 断言，共 **34 项**全部通过（含 `mihomo -t` 综合校验）；本地构建安装包并做了静默安装/覆盖升级/卸载实机验证。
+- **分流预览与拖动排序（新增「分流预览」页）**：实时预览导出配置中的全部分流组/策略组及其成员/可选成员（默认代理、手动选择、自定义分组、订阅分组、14 个服务组、AdBlock、直连、11 个地区组、其他节点，共 32 个，服务组定义与导出共用 `SERVICE_GROUP_DEFS`）；支持拖动分组卡片调整 `proxy-groups` 顺序（保存到 `settings.groupOrder`）与拖动组内节点调整 `proxies` 全局顺序（`Core.previewGroups` / `Core.moveGroup` / `Core.reorderGroupNode`，仅重排成员占用的槽位、不影响其他节点）；7 种界面语言补齐预览与拖拽文案。
+- 回归测试新增 10.1–10.4、11.1、12.1–12.3（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验、NSIS 逐文件明细、分流预览与分组/节点拖动排序），并重写 6.3 经典 DNS 断言，共 **37 项**全部通过（含 `mihomo -t` 综合校验）；本地构建安装包并做了静默安装/覆盖升级/卸载实机验证。
 
 ## [1.0.0] — 2026-12-17
 
