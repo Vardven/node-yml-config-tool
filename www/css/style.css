@@ -116,8 +116,8 @@ body.quick-mode { background: #f4f7fb; }
 .mode-switch button.active { background: #fff; color: #0f172a; font-weight: 600; box-shadow: 0 1px 4px rgba(15, 23, 42, .12); }
 .quick-icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid #e2e8f0; background: #fff; color: #475569; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 .quick-icon-btn:hover { border-color: #2563eb; color: #2563eb; }
-.quick-layout { max-width: 1480px; margin: 0 auto; padding: 18px 24px 40px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 20px; align-items: start; }
-.quick-left, .quick-right { min-width: 0; }
+.quick-layout { max-width: 1480px; margin: 0 auto; padding: 18px 24px 40px; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.quick-builder, .quick-preview { min-width: 0; }
 .quick-source { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(15, 23, 42, .03); overflow: hidden; }
 .quick-source.dragging { opacity: .45; }
 .quick-source.drop-before { box-shadow: 0 -3px 0 0 #2563eb; }
@@ -163,7 +163,7 @@ body.quick-mode { background: #f4f7fb; }
 .template-market { border-style: dashed; }
 .template-market .tpl-main strong { font-weight: 600; }
 .quick-generate { width: 100%; margin-top: 14px; padding: 12px; font-size: 15px; border-radius: 12px; font-weight: 600; }
-.quick-right { position: sticky; top: 70px; }
+.quick-preview { position: sticky; top: 70px; }
 .quick-preview-head { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 10px; }
 .quick-preview-head h2 { margin: 0; font-size: 17px; }
 .seg-switch { display: inline-flex; background: #e8eef7; border-radius: 999px; padding: 3px; gap: 2px; }
@@ -220,7 +220,8 @@ body.quick-mode { background: #f4f7fb; }
 .quick-modal .row input { flex: 1 1 200px; }
 @media (max-width: 980px) {
   .quick-layout { grid-template-columns: 1fr; padding: 14px 14px 32px; gap: 16px; }
-  .quick-right { position: static; }
+  .quick-builder { order: 1; }
+  .quick-preview { order: 2; position: static; }
   .quick-top { padding: 10px 14px; gap: 8px; flex-wrap: wrap; }
   .quick-brand { min-width: 0; }
   .mode-switch { margin: 0; order: 3; width: 100%; justify-content: center; }

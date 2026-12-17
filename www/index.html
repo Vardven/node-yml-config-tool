@@ -24,19 +24,8 @@
     <button type="button" id="quick-settings-btn" class="quick-icon-btn" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6.4" stroke-width="4.6" stroke-dasharray="3.35 2.39"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
   </header>
   <div class="quick-layout">
-    <section class="quick-left">
-      <div id="quick-sources" class="quick-sources"></div>
-      <div class="quick-add-row">
-        <button type="button" id="quick-add-url"><span aria-hidden="true">＋</span> 添加订阅链接</button>
-        <button type="button" id="quick-add-paste"><span aria-hidden="true">＋</span> 粘贴节点</button>
-      </div>
-      <p id="quick-warn" class="quick-warn" hidden></p>
-      <div id="quick-status" class="quick-status"></div>
-      <h3 class="quick-section-title">选择模板</h3>
-      <div id="quick-templates" class="quick-templates"></div>
-      <button type="button" id="quick-generate-btn" class="primary quick-generate"><span aria-hidden="true">⚡</span> 生成配置</button>
-    </section>
-    <section class="quick-right">
+    <!-- 左侧：实时可视化预览 -->
+    <section class="quick-preview">
       <div class="quick-preview-head">
         <h2>预览</h2>
         <div class="seg-switch" role="tablist">
@@ -63,6 +52,19 @@
         <button type="button" id="quick-sublink-btn">生成订阅链接</button>
       </div>
       <p id="quick-action-msg" class="msg"></p>
+    </section>
+    <!-- 右侧：配置生成器（节点源 + 模板 + 生成） -->
+    <section class="quick-builder">
+      <div id="quick-sources" class="quick-sources"></div>
+      <div class="quick-add-row">
+        <button type="button" id="quick-add-url"><span aria-hidden="true">＋</span> 添加订阅链接</button>
+        <button type="button" id="quick-add-paste"><span aria-hidden="true">＋</span> 粘贴节点</button>
+      </div>
+      <p id="quick-warn" class="quick-warn" hidden></p>
+      <div id="quick-status" class="quick-status"></div>
+      <h3 class="quick-section-title">选择模板</h3>
+      <div id="quick-templates" class="quick-templates"></div>
+      <button type="button" id="quick-generate-btn" class="primary quick-generate"><span aria-hidden="true">⚡</span> 生成配置</button>
     </section>
   </div>
 </div>
