@@ -1044,7 +1044,7 @@
   }
 
   // ---------------------------------------------------------------- 更新检测
-  var APP_VERSION = '1.0.40';
+  var APP_VERSION = '1.0.41';
   var LATEST_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases/latest';
   var RELEASES_API = 'https://api.github.com/repos/Vardven/node-yml-config-tool/releases?per_page=10';
   var updateReleaseUrl = 'https://github.com/Vardven/node-yml-config-tool/releases/latest';

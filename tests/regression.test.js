@@ -401,6 +401,28 @@ test('7.3 局域网排除：默认含全部私有/链路本地/组播段，tunBy
 });
 
 // ---------------------------------------------------------------------------
+// 8) 策略组默认选择
+// ---------------------------------------------------------------------------
+test('8.1 FCM 默认选择默认代理、Apple 默认选择直连，且两者仍保留直连选项', function () {
+  var y = Core.generateFullYaml(Core.emptyState());
+  function lineOf(name) {
+    var arr = y.split('\n').filter(function (l) { return l.indexOf('  - {name: ' + name + ', type: select') === 0; });
+    assert.strictEqual(arr.length, 1, name + ' 策略组应恰有一行');
+    return arr[0];
+  }
+  function membersOf(line) {
+    var m = /proxies: \[([^\]]*)\]/.exec(line);
+    return m ? m[1].split(', ') : [];
+  }
+  var fcm = lineOf('FCM');
+  assert.ok(fcm.indexOf(', default-selected: 默认代理,') !== -1, 'FCM 应默认选择默认代理: ' + fcm);
+  assert.ok(membersOf(fcm).indexOf('直连') !== -1, 'FCM 应保留直连选项');
+  var apple = lineOf('Apple');
+  assert.ok(apple.indexOf(', default-selected: 直连,') !== -1, 'Apple 应默认选择直连: ' + apple);
+  assert.ok(membersOf(apple).indexOf('直连') !== -1, 'Apple 应保留直连选项');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
@@ -439,8 +461,21 @@ test('综合.1 生成 YAML 含新分组/订阅且无重复策略组', function (
 (function mihomoCheck() {
   var bin = process.env.MIHOMO_BIN || 'E:\\Program Files\\Clash Verge\\verge-mihomo.exe';
   if (!fs.existsSync(bin)) { console.log('SKIP  综合.2 未找到 mihomo 内核，跳过 -t 校验'); return; }
-  test('综合.2 生成 YAML 通过 mihomo -t 校验', function () {
+  // 复用本机已有 GeoIP 数据，避免 -t 校验时临时目录联网下载 MMDB 造成环境性失败
+  function makeTestDir() {
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'node-yml-test-'));
+    var appDir = path.join(process.env.APPDATA || '', 'io.github.clash-verge-rev.clash-verge-rev');
+    [process.env.MIHOMO_GEO_DIR, appDir].forEach(function (base) {
+      if (!base) return;
+      ['Country.mmdb', 'geoip.metadb', 'geoip.dat', 'GeoSite.dat'].forEach(function (name) {
+        var src = path.join(base, name);
+        if (fs.existsSync(src)) { try { fs.copyFileSync(src, path.join(dir, name)); } catch (e) {} }
+      });
+    });
+    return dir;
+  }
+  test('综合.2 生成 YAML 通过 mihomo -t 校验', function () {
+    var dir = makeTestDir();
     var cfg = path.join(dir, 'config.yaml');
     fs.writeFileSync(cfg, Core.generateFullYaml(buildState()), 'utf8');
     var r = cp.spawnSync(bin, ['-t', '-d', dir, '-f', cfg], { encoding: 'utf8' });
@@ -451,7 +486,7 @@ test('综合.1 生成 YAML 含新分组/订阅且无重复策略组', function (
   test('综合.3 关闭 TUN + 关闭 hosts + 经典方案 + 内网域名的配置也通过 mihomo -t', function () {
     var st = buildState();
     st.settings = { tunEnable: false, hostsOptimize: false, dnsScheme: 'classic', intranetDomains: ['+.hb.com', '*.corp.example.com'] };
-    var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'node-yml-test-'));
+    var dir = makeTestDir();
     var cfg = path.join(dir, 'config.yaml');
     fs.writeFileSync(cfg, Core.generateFullYaml(st), 'utf8');
     var r = cp.spawnSync(bin, ['-t', '-d', dir, '-f', cfg], { encoding: 'utf8' });
