@@ -3,10 +3,27 @@
   'use strict';
   var Core = window.NodeYmlCore;
   var KEY = 'node-yml-config-tool-state-v1';
+  var QUICK_MODE_KEY = 'node-yml-config-tool-ui-mode';
+  var TEMPLATES_KEY = 'node-yml-config-tool-templates-v1';
   var loadIssue = null;
   var state = load();
   var editingNodeId = null;
   var revealSubs = {};
+  var uiMode = loadUiMode();
+  var quickParsed = {};
+  var quickOpenGroups = {};
+  var quickDebounce = null;
+  var quickView = 'visual';
+
+  function loadUiMode() {
+    try {
+      var m = localStorage.getItem(QUICK_MODE_KEY);
+      if (m === 'quick' || m === 'advanced') return m;
+    } catch (e) { /* 忽略 */ }
+    var cap = window.Capacitor;
+    var native = typeof window.nativeFetch === 'function' || !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
+    return native ? 'advanced' : 'quick';
+  }
 
   function load() {
     // 损坏数据由 Core 另存备份并返回 issue，绝不静默覆盖原数据
@@ -15,11 +32,17 @@
     return migrateState(res.state);
   }
   function migrateState(s) {
+    var hadTemplate = !!(s.settings && s.settings.template);
+    var freshEmpty = !s.settings || (Object.keys(s.settings).length === 0 && !(s.nodes || []).length && !(s.groups || []).length && !(s.subscriptions || []).length);
     (s.nodes || []).forEach(function (n) { if (n && n.details) Core.normalizeDetails(n.details); });
     // 旧版内置「默认」分组改为内置策略组「全部节点」
     s.groups = (s.groups || []).filter(function (g) { return g !== '默认' && g !== Core.ALL_GROUP; });
     s.nodes.forEach(function (n) { if (n.groupName === '默认') n.groupName = Core.ALL_GROUP; });
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
+    // 模板：旧数据没有该字段时保持完整版（与原有 39 条内置规则一致）；全新空数据默认标准版
+    if (!hadTemplate) s.settings.template = freshEmpty ? 'standard' : 'full';
+    s.settings.template = Core.normalizeTemplate(s.settings.template);
+    if (freshEmpty && !hadTemplate) s.rules = Core.defaultRules('standard');
     // DNS 方案默认 Bettbox（设置里可切经典方案）；hosts 优化默认开
     if (s.settings.dnsScheme !== 'bettbox' && s.settings.dnsScheme !== 'classic') s.settings.dnsScheme = 'bettbox';
     if (typeof s.settings.hostsOptimize !== 'boolean') s.settings.hostsOptimize = true;
@@ -34,7 +57,17 @@
     if (['select', 'url-test', 'fallback'].indexOf(s.settings.regionGroupType) < 0) s.settings.regionGroupType = 'select';
     // 分流预览拖动自定义的分组顺序（空数组表示使用标准顺序）
     if (!Array.isArray(s.settings.groupOrder)) s.settings.groupOrder = [];
-    if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(); s.rulesScheme = 'bettbox1'; return s; }
+    // 快捷模式节点源：旧数据没有时按现有订阅生成，并补一个空白粘贴源
+    if (!Array.isArray(s.settings.quickSources)) {
+      var qs = [];
+      (s.subscriptions || []).forEach(function (sub) {
+        qs.push({ id: Core.uid(), kind: 'url', url: sub.url || '', subId: sub.id, collapsed: false });
+      });
+      if (!qs.length) qs.push({ id: Core.uid(), kind: 'url', url: '', subId: '', collapsed: false });
+      qs.push({ id: Core.uid(), kind: 'paste', content: '', collapsed: false });
+      s.settings.quickSources = qs;
+    }
+    if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(s.settings.template); s.rulesScheme = 'bettbox1'; return s; }
     // 方案迁移（一次性）：v1.0.28 起分组与默认规则改为 Bettbox 托管模式方案。
     // 旧方案的内置规则整体退役（按旧出厂签名识别），用户自加规则保留，
     // 其目标若指向已改名的旧策略组，按映射改到 Bettbox 的对应组；
@@ -67,7 +100,7 @@
         r.builtin = false;
         kept.push(r);
       });
-      var freshRules = Core.defaultRules();
+      var freshRules = Core.defaultRules(s.settings.template);
       var tailRules = freshRules.splice(freshRules.length - 2, 2);
       s.rules = freshRules.concat(kept, tailRules);
       s.rulesScheme = 'bettbox1';
@@ -79,7 +112,7 @@
     // 目标/no-resolve 被旧版本改过的强制改回，缺失的默认规则按规范位置补回；
     // 用户自加规则（匹配不上默认签名的）原样保留，位置与名称不动。
     // 默认规则里允许同签名出现多次（如 private_ip 出现两次），按出现次数逐个对齐。
-    var defs = Core.defaultRules();
+    var defs = Core.defaultRules(s.settings.template);
     var canonIdx = {};
     var defCount = {};
     var defQueue = {};
@@ -414,7 +447,7 @@
     }).join('');
   }
 
-  function renderAll() { renderNodes(); renderGroups(); renderSubs(); renderRules(); renderPreview(); renderYaml(); applyI18n(); }
+  function renderAll() { renderNodes(); renderGroups(); renderSubs(); renderRules(); renderPreview(); renderYaml(); renderQuick(); applyI18n(); }
   function renderYaml() { $('yaml-out').value = Core.generateFullYaml(state); }
 
   // ---------------------------------------------------------------- 添加/编辑节点
@@ -571,6 +604,784 @@
     save(); renderAll();
   }
 
+  // ------------------------------------------------------ 快捷模式（配置生成器）
+  var quickDragSource = null;
+  var quickDragGroup = null;
+  var quickDragNode = null;
+
+  function ensureQuickSources() {
+    if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+    if (!Array.isArray(state.settings.quickSources)) state.settings.quickSources = [];
+    var list = state.settings.quickSources;
+    var filtered = list.filter(function (s) { return s && typeof s === 'object'; });
+    if (filtered.length !== list.length) { list = filtered; state.settings.quickSources = list; }
+    list.forEach(function (src) {
+      if (!src.id) src.id = Core.uid();
+      if (src.kind !== 'url' && src.kind !== 'paste') src.kind = 'paste';
+      if (src.kind === 'url') {
+        if (typeof src.url !== 'string') src.url = '';
+        if (typeof src.subId !== 'string') src.subId = '';
+      } else if (typeof src.content !== 'string') src.content = '';
+      if (typeof src.collapsed !== 'boolean') src.collapsed = false;
+    });
+    if (!list.length) {
+      list.push({ id: Core.uid(), kind: 'url', url: '', subId: '', collapsed: false });
+      list.push({ id: Core.uid(), kind: 'paste', content: '', collapsed: false });
+    }
+    return list;
+  }
+  function syncQuickSourcesWithState() {
+    var list = ensureQuickSources();
+    var subById = {};
+    (state.subscriptions || []).forEach(function (s) { if (s && s.id) subById[s.id] = s; });
+    var filtered = list.filter(function (src) {
+      return !(src.kind === 'url' && src.subId && !subById[src.subId]);
+    });
+    if (filtered.length !== list.length) { list = filtered; state.settings.quickSources = list; }
+    var linked = {};
+    list.forEach(function (src) { if (src.kind === 'url' && src.subId) linked[src.subId] = true; });
+    (state.subscriptions || []).forEach(function (sub) {
+      if (!linked[sub.id]) {
+        list.push({ id: Core.uid(), kind: 'url', url: sub.url || '', subId: sub.id, collapsed: false });
+        linked[sub.id] = true;
+      }
+    });
+    return list;
+  }
+  function findQuickSource(id) {
+    return ensureQuickSources().filter(function (s) { return s.id === id; })[0] || null;
+  }
+  function parseQuickContent(text) {
+    var body = String(text || '').trim();
+    var out = { cands: [], errs: [], hasProviders: /(^|\n)\s*proxy-providers\s*:/.test(body), empty: !body };
+    if (!body) return out;
+    var res = Core.decodeSubContent(body);
+    if (res.yaml) {
+      Core.parseClashProxies(res.yaml).forEach(function (it) {
+        var parts = String(it.rawName || '').split('|');
+        var g = Core.ALL_GROUP, loc = '';
+        var prefixOk = parts.length >= 4 && parts[2] === it.server && Number(parts[3]) === it.port &&
+          (parts[0] === Core.ALL_GROUP || Core.validateGroupName(parts[0]).ok);
+        if (prefixOk) { g = parts[0]; loc = parts[1]; }
+        else {
+          var det = Core.detectCountry({ remark: it.rawName, server: it.server });
+          loc = det && det.loc ? det.loc : '';
+        }
+        out.cands.push({ type: it.type, server: it.server, port: it.port, details: it.details, groupName: g, location: loc });
+      });
+    } else {
+      res.links.forEach(function (line) {
+        var p = Core.parseShareLink(line);
+        if (!p.ok) { out.errs.push(p.error); return; }
+        out.cands.push({ type: p.type, server: p.server, port: p.port, details: p.details, groupName: Core.ALL_GROUP, location: p.suggestedLocation || '' });
+      });
+      if (!res.links.length && !out.hasProviders) out.errs.push(t('没有解析到节点'));
+    }
+    return out;
+  }
+  function applySavedQuickNodeOrder() {
+    var order = state.settings && Array.isArray(state.settings.quickNodeOrder) ? state.settings.quickNodeOrder : null;
+    if (!order || !order.length || !state.nodes.length) return;
+    var idx = {};
+    order.forEach(function (id, i) { if (id && idx[id] === undefined) idx[id] = i; });
+    var arr = state.nodes.map(function (n, i) {
+      var key = Core.nodeIdentity(n);
+      return { n: n, i: i, o: idx[key] === undefined ? null : idx[key] };
+    });
+    arr.sort(function (a, b) {
+      var ao = a.o === null ? 1e9 + a.i : a.o;
+      var bo = b.o === null ? 1e9 + b.i : b.o;
+      return ao - bo;
+    });
+    state.nodes = arr.map(function (x) { return x.n; });
+  }
+  // 把左侧节点源同步进 state：URL 源 ↔ 订阅（proxy-providers），粘贴源 ↔ 节点
+  function applyQuickSources() {
+    var list = syncQuickSourcesWithState();
+    var desiredOrder = [];
+    list.forEach(function (src) {
+      if (src.kind !== 'url') return;
+      src.err = '';
+      var url = String(src.url || '').trim();
+      if (!url) {
+        if (src.subId) {
+          state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
+          src.subId = '';
+        }
+        return;
+      }
+      if (!/^https?:\/\/\S+$/i.test(url)) { src.err = t('不是有效的 http(s) 链接'); return; }
+      var sub = src.subId ? (state.subscriptions || []).filter(function (s) { return s.id === src.subId; })[0] : null;
+      if (sub) {
+        if (sub.url !== url) {
+          if (state.subscriptions.some(function (s) { return s.id !== sub.id && s.url === url; })) { src.err = t('该订阅链接已经存在'); return; }
+          sub.url = url;
+        }
+        desiredOrder.push(sub.id);
+        return;
+      }
+      var same = (state.subscriptions || []).filter(function (s) { return s.url === url; })[0];
+      if (same) {
+        if (desiredOrder.indexOf(same.id) !== -1) { src.err = t('该订阅链接已经存在'); return; }
+        src.subId = same.id;
+        desiredOrder.push(same.id);
+        return;
+      }
+      var res = Core.addSubscription(state, '', url);
+      if (!res.ok) { src.err = res.error; return; }
+      src.subId = res.sub.id;
+      desiredOrder.push(res.sub.id);
+    });
+    if (desiredOrder.length) {
+      var byId = {};
+      (state.subscriptions || []).forEach(function (s) { byId[s.id] = s; });
+      var ordered = [];
+      desiredOrder.forEach(function (id) { if (byId[id]) { ordered.push(byId[id]); delete byId[id]; } });
+      (state.subscriptions || []).forEach(function (s) { if (byId[s.id]) ordered.push(s); });
+      state.subscriptions = ordered;
+    }
+    // 粘贴源：重建所有由快捷模式管理的节点（带 quickSourceId），不动高级模式手动添加的节点
+    state.nodes = (state.nodes || []).filter(function (n) { return !n || !n.quickSourceId; });
+    quickParsed = {};
+    list.forEach(function (src) {
+      if (src.kind !== 'paste') return;
+      var parsed = parseQuickContent(src.content);
+      var added = 0, dup = 0;
+      parsed.cands.forEach(function (c) {
+        var node = {
+          groupName: c.groupName || Core.ALL_GROUP, location: c.location || t('未知'),
+          type: c.type, server: c.server, port: c.port, details: c.details, quickSourceId: src.id
+        };
+        var res = Core.addNode(state, node);
+        if (res.ok) added++;
+        else if (res.dup) dup++;
+      });
+      quickParsed[src.id] = { parsed: parsed.cands.length, added: added, dup: dup, errs: parsed.errs, hasProviders: parsed.hasProviders, empty: parsed.empty };
+    });
+    applySavedQuickNodeOrder();
+    return list;
+  }
+  function scheduleQuickApply() {
+    if (quickDebounce) clearTimeout(quickDebounce);
+    quickDebounce = setTimeout(function () {
+      quickDebounce = null;
+      applyQuickSources();
+      if (!loadIssue) save();
+      refreshQuickAfterApply(false);
+    }, 450);
+  }
+  function updateQuickSourceMeta() {
+    var list = ensureQuickSources();
+    var totalNodes = 0, anyProviders = false;
+    list.forEach(function (src) {
+      var badge = document.querySelector('[data-qbadge="' + src.id + '"]');
+      var hint = document.querySelector('[data-qhint="' + src.id + '"]');
+      if (src.kind === 'paste') {
+        var info = quickParsed[src.id];
+        if (!info) {
+          var parsed = parseQuickContent(src.content);
+          info = { parsed: parsed.cands.length, errs: parsed.errs, hasProviders: parsed.hasProviders };
+        }
+        if (badge) {
+          if (info.parsed > 0) { badge.className = 'quick-badge ok'; badge.textContent = t('{0} 节点', info.parsed); }
+          else { badge.className = 'quick-badge'; badge.textContent = ''; }
+        }
+        if (hint) {
+          if (src.content && src.content.trim() && info.parsed === 0 && !info.hasProviders) {
+            hint.className = 'quick-source-hint err';
+            hint.textContent = t('没有解析到节点（请粘贴分享链接、Base64 订阅内容或 Clash YAML 的 proxies）');
+          } else {
+            hint.className = 'quick-source-hint';
+            hint.textContent = '';
+          }
+        }
+        totalNodes += info.parsed || 0;
+        if (info.hasProviders) anyProviders = true;
+      } else {
+        if (badge) {
+          if (src.err) { badge.className = 'quick-badge warn'; badge.textContent = t('链接无效'); }
+          else if (src.subId) { badge.className = 'quick-badge info'; badge.textContent = t('订阅源'); }
+          else { badge.className = 'quick-badge'; badge.textContent = ''; }
+        }
+        if (hint) {
+          if (src.err) { hint.className = 'quick-source-hint err'; hint.textContent = src.err; }
+          else { hint.className = 'quick-source-hint'; hint.textContent = ''; }
+        }
+      }
+    });
+    var warn = $('quick-warn');
+    if (warn) {
+      warn.hidden = !anyProviders;
+      warn.textContent = anyProviders ? t('检测到 proxy-providers 配置，由于浏览器限制无法自动拉取，请直接粘贴节点内容') : '';
+    }
+    var st = $('quick-status');
+    if (st) st.innerHTML = totalNodes > 0 ? '<span class="quick-badge ok">' + esc(t('{0} 个节点已解析', totalNodes)) + '</span>' : '';
+  }
+  function renderQuickSources() {
+    var box = $('quick-sources');
+    if (!box) return;
+    var list = ensureQuickSources();
+    box.innerHTML = list.map(function (src, idx) {
+      var isUrl = src.kind === 'url';
+      var title = isUrl ? t('订阅链接 #{0}', idx + 1) : t('粘贴节点 #{0}', idx + 1);
+      var body;
+      if (isUrl) {
+        body = '<input class="quick-url-input" data-qfield="url" data-qid="' + esc(src.id) + '" type="url" value="' + esc(src.url || '') + '" placeholder="https://example.com/sub?token=xxx" autocomplete="off" spellcheck="false">';
+      } else {
+        body = '<textarea class="quick-paste-input" data-qfield="content" data-qid="' + esc(src.id) + '" rows="5" placeholder="' + esc(t('在此粘贴节点分享链接（vless://、ss://…）、Base64 订阅内容或 Clash YAML（proxies）。')) + '">' + esc(src.content || '') + '</textarea>';
+      }
+      return '<div class="quick-source' + (src.collapsed ? ' collapsed' : '') + '" draggable="true" data-qsrc="' + esc(src.id) + '">' +
+        '<div class="quick-source-head">' +
+          '<span class="drag-handle" title="' + esc(t('拖动调整顺序')) + '" aria-hidden="true">⋮⋮</span>' +
+          '<span class="quick-source-icon" aria-hidden="true">' + (isUrl ? '🔗' : '📝') + '</span>' +
+          '<span class="quick-source-title">' + esc(title) + '</span>' +
+          '<span class="quick-badge" data-qbadge="' + esc(src.id) + '"></span>' +
+          '<span class="quick-head-spacer"></span>' +
+          '<button type="button" class="quick-collapse" data-qact="collapse" data-qid="' + esc(src.id) + '" aria-label="' + esc(t('折叠/展开')) + '">▾</button>' +
+          '<button type="button" class="quick-x" data-qact="del" data-qid="' + esc(src.id) + '" aria-label="' + esc(t('删除')) + '">×</button>' +
+        '</div>' +
+        '<div class="quick-source-body">' + body + '<p class="quick-source-hint" data-qhint="' + esc(src.id) + '"></p></div>' +
+      '</div>';
+    }).join('');
+    updateQuickSourceMeta();
+  }
+  var QUICK_GROUP_ICONS = {
+    '默认代理': '🚀', '手动选择': '🎯', '直连': '直', 'AdBlock': '🛡️', 'AI': '🤖', 'YouTube': '▶️', 'FCM': '📲',
+    'Google': '🔍', 'Telegram': '✈️', 'GitHub': '🐙', 'Microsoft': '🪟', 'Apple': '🍎', 'Steam': '🎮', 'TikTok': '🎵',
+    'Twitter': '🐦', 'Meta': '🌐', 'Netflix': '🎬', 'Crypto': '₿', '其他节点': '🌍',
+    '香港': '港', '日本': '日', '美国': '美', '新加坡': '新', '台湾': '台', '德国': '德', '英国': '英',
+    '韩国': '韩', '澳大利亚': '澳', '瑞士': '瑞', '荷兰': '荷'
+  };
+  function quickGroupMeta(g) {
+    var typeLabel = g.groupType === 'url-test' ? t('自动测速') : g.groupType === 'fallback' ? t('故障转移') : t('手动选择');
+    var parts = [typeLabel];
+    if (g.defaultSelected) parts.push(t('默认：{0}', g.defaultSelected));
+    if (g.nodes && g.nodes.length) parts.push(t('{0} 个节点', g.nodeCount));
+    else if (g.kind === 'subscription') parts.push(t('订阅分组'));
+    else if (g.options && g.options.length) parts.push(t('{0} 个选项', g.options.length));
+    return parts.join(' · ');
+  }
+  function renderQuickPreview() {
+    var groups = Core.previewGroups(state);
+    var statsEl = $('quick-stats');
+    if (statsEl) {
+      var sets = {};
+      Core.rulesForExport(state.rules || []).forEach(function (r) { if (r && r.type === 'RULE-SET') sets[r.payload] = true; });
+      statsEl.innerHTML =
+        '<div class="quick-stat"><strong>' + state.nodes.length + '</strong><span>' + esc(t('节点')) + '</span></div>' +
+        '<div class="quick-stat"><strong>' + groups.length + '</strong><span>' + esc(t('代理组')) + '</span></div>' +
+        '<div class="quick-stat"><strong>' + Object.keys(sets).length + '</strong><span>' + esc(t('规则集')) + '</span></div>';
+    }
+    var box = $('quick-groups');
+    if (box) {
+      box.innerHTML = groups.map(function (g) {
+        var open = !!quickOpenGroups[g.name];
+        var icon = QUICK_GROUP_ICONS[g.name] || '📦';
+        var body = '';
+        (g.providerNotes || []).forEach(function (note) { body += '<div class="hint">' + esc(t(note)) + '</div>'; });
+        if (g.nodes && g.nodes.length) {
+          body += '<div class="quick-options">' + g.nodes.map(function (n) {
+            return '<span class="quick-chip node">' + esc(n.name) + '</span>';
+          }).join('') + '</div>';
+        }
+        if (g.options && g.options.length) {
+          if (g.nodes && g.nodes.length) body += '<div style="height:6px"></div>';
+          body += '<div class="hint">' + esc(t('可选成员：')) + '</div><div class="quick-options">' +
+            g.options.map(function (o) { return '<span class="quick-chip">' + esc(o) + '</span>'; }).join('') + '</div>';
+        }
+        if (g.kind === 'subscription') body += '<div class="hint">' + esc(t('节点由订阅提供，导出后在 Clash 客户端中加载。')) + '</div>';
+        if (!body) body = '<div class="hint">' + esc(t('暂无可显示的节点')) + '</div>';
+        return '<div class="quick-group' + (open ? ' open' : '') + '" draggable="true" data-qgroup="' + esc(g.name) + '">' +
+          '<div class="quick-group-head" data-qgtoggle="' + esc(g.name) + '">' +
+            '<span class="drag-handle" title="' + esc(t('拖动调整分组顺序')) + '" aria-hidden="true">⋮⋮</span>' +
+            '<span class="quick-group-icon" aria-hidden="true">' + icon + '</span>' +
+            '<span class="quick-group-name">' + esc(g.name) + '</span>' +
+            '<span class="quick-group-meta">' + esc(quickGroupMeta(g)) + '</span>' +
+            '<span class="quick-chev" aria-hidden="true">▸</span>' +
+          '</div>' +
+          '<div class="quick-group-body">' + body + '</div>' +
+        '</div>';
+      }).join('');
+    }
+    var nodeList = $('quick-node-list');
+    if (nodeList) {
+      var html = '';
+      ['🇨🇳 直连 | IPv4优先', '🇨🇳 直连 | IPv6优先'].forEach(function (nm) {
+        html += '<div class="quick-node-row builtin"><span class="quick-node-name">' + esc(nm) + '</span><span class="quick-node-type">DIRECT</span></div>';
+      });
+      state.nodes.forEach(function (n) {
+        html += '<div class="quick-node-row" draggable="true" data-qnode="' + esc(n.id) + '">' +
+          '<span class="drag-handle" title="' + esc(t('拖动调整节点顺序')) + '" aria-hidden="true">⋮⋮</span>' +
+          '<span class="quick-node-name">' + esc(Core.buildNodeName(n)) + '</span>' +
+          '<span class="quick-node-type">' + esc(n.type || '') + '</span></div>';
+      });
+      if (!state.nodes.length) html += '<div class="quick-empty">' + esc(t('还没有节点：在左侧粘贴分享链接或订阅内容，或添加订阅链接')) + '</div>';
+      nodeList.innerHTML = html;
+    }
+    var countEl = $('quick-node-count');
+    if (countEl) countEl.textContent = t('共 {0} 个', state.nodes.length);
+    var yamlEl = $('quick-yaml');
+    if (yamlEl) yamlEl.textContent = Core.generateFullYaml(state);
+  }
+  function renderQuickTemplates() {
+    var box = $('quick-templates');
+    if (!box) return;
+    var cur = Core.normalizeTemplate(state.settings && state.settings.template);
+    var html = Core.TEMPLATES.map(function (tpl) {
+      var st = Core.templateStats(state, tpl.id);
+      return '<button type="button" class="template-card' + (tpl.id === cur ? ' active' : '') + '" data-template="' + tpl.id + '">' +
+        '<span class="tpl-radio" aria-hidden="true"></span>' +
+        '<span class="tpl-main"><strong>' + esc(t(tpl.name)) + '</strong><small>' + esc(t(tpl.desc)) + '</small></span>' +
+        '<span class="tpl-meta">' + esc(t('{0} 代理组 · {1} 规则集', st.groups, st.ruleSets)) + '</span>' +
+      '</button>';
+    }).join('');
+    html += '<button type="button" class="template-card template-market" data-template="market">' +
+      '<span class="tpl-radio" aria-hidden="true"></span>' +
+      '<span class="tpl-main"><strong>' + esc(t('模板广场')) + '</strong><small>' + esc(t('选择并应用广场中的配置模板')) + '</small></span>' +
+      '<span class="tpl-meta">' + esc(t('从广场选择')) + '</span>' +
+    '</button>';
+    box.innerHTML = html;
+  }
+  function applyQuickView() {
+    var visual = $('quick-preview-visual'), yaml = $('quick-preview-yaml');
+    if (visual) visual.hidden = quickView !== 'visual';
+    if (yaml) yaml.hidden = quickView !== 'yaml';
+    var vb = $('quick-view-visual'), yb = $('quick-view-yaml');
+    if (vb) vb.classList.toggle('active', quickView === 'visual');
+    if (yb) yb.classList.toggle('active', quickView === 'yaml');
+  }
+  function renderQuick() {
+    renderQuickSources();
+    renderQuickTemplates();
+    renderQuickPreview();
+    applyQuickView();
+  }
+  function refreshQuickAfterApply(rebuildSources) {
+    if (rebuildSources) renderQuickSources();
+    else updateQuickSourceMeta();
+    renderQuickTemplates();
+    renderQuickPreview();
+    renderPreview();
+    renderYaml();
+  }
+  function clearQuickMarks(box) {
+    if (!box) return;
+    box.querySelectorAll('.dragging,.drop-before,.drop-after').forEach(function (el) {
+      el.classList.remove('dragging', 'drop-before', 'drop-after');
+    });
+  }
+  function setUiMode(mode, opts) {
+    uiMode = mode === 'advanced' ? 'advanced' : 'quick';
+    try { localStorage.setItem(QUICK_MODE_KEY, uiMode); } catch (e) { /* 忽略 */ }
+    if (uiMode === 'quick') {
+      document.body.classList.remove('settings-open');
+      syncQuickSourcesWithState();
+      applyQuickSources();
+      if (!loadIssue) save();
+      document.body.classList.add('quick-mode');
+      $('quick-app').hidden = false;
+      renderQuick();
+      applyI18n($('quick-app'));
+      window.scrollTo(0, 0);
+    } else {
+      document.body.classList.remove('quick-mode');
+      $('quick-app').hidden = true;
+      renderAll();
+      if (opts && opts.settings) {
+        var sb = $('settings-btn');
+        if (sb) sb.click();
+      }
+    }
+  }
+  // ------------------------------------------------------ 模板广场 / 自定义模板
+  function readCustomTemplates() {
+    try {
+      var raw = localStorage.getItem(TEMPLATES_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+  function writeCustomTemplates(arr) {
+    try { localStorage.setItem(TEMPLATES_KEY, JSON.stringify(arr)); } catch (e) { /* 忽略 */ }
+  }
+  function snapshotQuickSettings() {
+    var s = state.settings || {};
+    var out = {};
+    ['template', 'dnsScheme', 'hostsOptimize', 'intranetDomains', 'tunEnable', 'tunAutoRoute', 'tunStrictRoute', 'tunBypassLan', 'regionGroupType', 'groupOrder'].forEach(function (k) {
+      if (s[k] !== undefined) out[k] = JSON.parse(JSON.stringify(s[k]));
+    });
+    return out;
+  }
+  function renderTemplateModal() {
+    var builtinBox = $('quick-template-builtins');
+    if (builtinBox) {
+      builtinBox.innerHTML = Core.TEMPLATES.map(function (tpl) {
+        var st = Core.templateStats(state, tpl.id);
+        return '<div class="quick-tpl-row"><span class="tpl-main"><strong>' + esc(t(tpl.name)) + '</strong><small>' +
+          esc(t(tpl.desc)) + ' · ' + esc(t('{0} 代理组 · {1} 规则集', st.groups, st.ruleSets)) + '</small></span>' +
+          '<button type="button" class="primary" data-tpl-apply="' + tpl.id + '">' + esc(t('应用')) + '</button></div>';
+      }).join('');
+    }
+    var list = readCustomTemplates();
+    var box = $('quick-template-list');
+    if (box) {
+      box.innerHTML = list.length ? list.map(function (rec) {
+        return '<div class="quick-tpl-row"><span class="tpl-main"><strong>' + esc(rec.name) + '</strong><small>' +
+          esc(new Date(rec.createdAt || Date.now()).toLocaleString()) + '</small></span>' +
+          '<button type="button" data-tpl-custom-apply="' + esc(rec.id) + '">' + esc(t('应用')) + '</button>' +
+          '<button type="button" class="danger" data-tpl-custom-del="' + esc(rec.id) + '">' + esc(t('删除')) + '</button></div>';
+      }).join('') : '<p class="hint">' + esc(t('还没有保存的模板')) + '</p>';
+    }
+  }
+  function openTemplateModal() {
+    renderTemplateModal();
+    msg($('quick-template-msg'), '', true);
+    $('quick-template-modal').hidden = false;
+  }
+  function applyCustomTemplate(rec) {
+    var tpl = Core.normalizeTemplate(rec.settings && rec.settings.template);
+    Core.applyTemplate(state, tpl);
+    Object.keys(rec.settings || {}).forEach(function (k) {
+      if (k === 'template' || k === 'quickSources') return;
+      state.settings[k] = JSON.parse(JSON.stringify(rec.settings[k]));
+    });
+    state.settings.template = tpl;
+    var targets = {};
+    Core.ruleTargets(state).forEach(function (n) { targets[n] = true; });
+    ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'GLOBAL'].forEach(function (n) { targets[n] = true; });
+    var saved = Array.isArray(rec.rules) ? rec.rules : [];
+    var kept = saved.filter(function (r) { return r && (r.type === 'MATCH' || targets[r.target]); });
+    if (kept.length) state.rules = kept;
+    if (!state.rules.some(function (r) { return r.type === 'MATCH'; })) {
+      state.rules.push({ type: 'MATCH', payload: '', target: '默认代理', builtin: true });
+    }
+    if (!loadIssue) save();
+    $('quick-template-modal').hidden = true;
+    renderAll();
+    applyI18n();
+    toast(t('已应用模板：{0}', rec.name), true);
+  }
+  // ------------------------------------------------------ 订阅链接（/api/sub 无状态编码）
+  function b64urlFromBytes(bytes) {
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function buildSubscriptionLink(yaml) {
+    return new Promise(function (resolve, reject) {
+      if (!/^https?:$/.test(location.protocol) || !location.origin || location.origin === 'null') {
+        reject(new Error(t('订阅链接需要部署到网页版（Cloudflare Workers）后使用')));
+        return;
+      }
+      var bytes = new TextEncoder().encode(yaml);
+      if (typeof CompressionStream !== 'function') {
+        resolve(location.origin + '/api/sub?c=p' + b64urlFromBytes(bytes));
+        return;
+      }
+      var cs = new CompressionStream('gzip');
+      var writer = cs.writable.getWriter();
+      writer.write(bytes);
+      writer.close();
+      new Response(cs.readable).arrayBuffer().then(function (buf) {
+        resolve(location.origin + '/api/sub?c=g' + b64urlFromBytes(new Uint8Array(buf)));
+      }).catch(reject);
+    });
+  }
+  function bindQuick() {
+    var qa = $('quick-app');
+    if (!qa) return;
+    $('quick-mode-quick').addEventListener('click', function () { if (uiMode !== 'quick') setUiMode('quick'); });
+    $('quick-mode-adv').addEventListener('click', function () { if (uiMode !== 'advanced') setUiMode('advanced'); });
+    $('mode-quick-from-adv').addEventListener('click', function () { setUiMode('quick'); });
+    $('quick-settings-btn').addEventListener('click', function () { setUiMode('advanced', { settings: true }); });
+
+    $('quick-add-url').addEventListener('click', function () {
+      var list = ensureQuickSources();
+      var src = { id: Core.uid(), kind: 'url', url: '', subId: '', collapsed: false };
+      list.push(src);
+      if (!loadIssue) save();
+      renderQuickSources();
+      applyI18n($('quick-app'));
+      var inp = document.querySelector('[data-qfield="url"][data-qid="' + src.id + '"]');
+      if (inp) inp.focus();
+    });
+    $('quick-add-paste').addEventListener('click', function () {
+      var list = ensureQuickSources();
+      var src = { id: Core.uid(), kind: 'paste', content: '', collapsed: false };
+      list.push(src);
+      if (!loadIssue) save();
+      renderQuickSources();
+      applyI18n($('quick-app'));
+      var inp = document.querySelector('[data-qfield="content"][data-qid="' + src.id + '"]');
+      if (inp) inp.focus();
+    });
+
+    var srcBox = $('quick-sources');
+    srcBox.addEventListener('input', function (e) {
+      var field = e.target.getAttribute && e.target.getAttribute('data-qfield');
+      if (!field) return;
+      var src = findQuickSource(e.target.getAttribute('data-qid'));
+      if (!src) return;
+      src[field] = e.target.value;
+      scheduleQuickApply();
+    });
+    srcBox.addEventListener('click', function (e) {
+      var btn = e.target.closest('button'); if (!btn) return;
+      var act = btn.getAttribute('data-qact');
+      var src = findQuickSource(btn.getAttribute('data-qid'));
+      if (!src) return;
+      if (act === 'collapse') {
+        src.collapsed = !src.collapsed;
+        if (!loadIssue) save();
+        renderQuickSources();
+        applyI18n($('quick-app'));
+      } else if (act === 'del') {
+        if (!confirm(t('删除这个节点源？'))) return;
+        if (src.kind === 'url' && src.subId) {
+          state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
+        }
+        var list = ensureQuickSources().filter(function (s) { return s.id !== src.id; });
+        state.settings.quickSources = list;
+        applyQuickSources();
+        if (!loadIssue) save();
+        renderQuickSources();
+        refreshQuickAfterApply(false);
+        applyI18n($('quick-app'));
+        toast(t('已删除节点源'), true);
+      }
+    });
+    // 节点源拖动排序
+    srcBox.addEventListener('dragstart', function (e) {
+      if (e.target.closest && e.target.closest('input,textarea,button')) { e.preventDefault(); return; }
+      var card = e.target.closest('.quick-source'); if (!card) return;
+      quickDragSource = card.getAttribute('data-qsrc');
+      card.classList.add('dragging');
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', quickDragSource); } catch (err) { /* 忽略 */ } }
+    });
+    srcBox.addEventListener('dragover', function (e) {
+      if (!quickDragSource) return;
+      var card = e.target.closest('.quick-source'); if (!card) return;
+      e.preventDefault();
+      clearQuickMarks(srcBox);
+      if (card.getAttribute('data-qsrc') === quickDragSource) return;
+      var r = card.getBoundingClientRect();
+      card.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after');
+    });
+    srcBox.addEventListener('drop', function (e) {
+      if (!quickDragSource) return;
+      var card = e.target.closest('.quick-source'); if (!card) return;
+      e.preventDefault();
+      var target = card.getAttribute('data-qsrc');
+      var dragId = quickDragSource;
+      quickDragSource = null;
+      var r = card.getBoundingClientRect();
+      var after = e.clientY >= r.top + r.height / 2;
+      clearQuickMarks(srcBox);
+      if (!target || target === dragId) return;
+      var list = ensureQuickSources();
+      var di = list.findIndex(function (s) { return s.id === dragId; });
+      if (di === -1) return;
+      var item = list.splice(di, 1)[0];
+      var ni = list.findIndex(function (s) { return s.id === target; });
+      if (ni === -1) return;
+      list.splice(after ? ni + 1 : ni, 0, item);
+      applyQuickSources();
+      if (!loadIssue) save();
+      renderQuickSources();
+      refreshQuickAfterApply(false);
+      applyI18n($('quick-app'));
+      toast(t('节点源顺序已更新'), true);
+    });
+    srcBox.addEventListener('dragend', function () { quickDragSource = null; clearQuickMarks(srcBox); });
+
+    $('quick-templates').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-template]'); if (!btn) return;
+      var id = btn.getAttribute('data-template');
+      if (id === 'market') { openTemplateModal(); return; }
+      var res = Core.applyTemplate(state, id);
+      if (!res.ok) { toast(res.error, false); return; }
+      if (!loadIssue) save();
+      renderAll();
+      applyI18n();
+      var tpl = Core.TEMPLATES.filter(function (x) { return x.id === id; })[0];
+      toast(t('已应用模板：{0}', t(tpl.name)), true);
+    });
+
+    $('quick-generate-btn').addEventListener('click', function () {
+      if (quickDebounce) { clearTimeout(quickDebounce); quickDebounce = null; }
+      applyQuickSources();
+      if (!loadIssue) save();
+      refreshQuickAfterApply(true);
+      applyI18n($('quick-app'));
+      var groups = Core.previewGroups(state);
+      msg($('quick-action-msg'), t('配置已生成：{0} 个节点 / {1} 个代理组', state.nodes.length, groups.length), true);
+      toast(t('配置已生成'), true);
+      if (window.innerWidth < 980 && $('quick-preview-visual')) {
+        $('quick-preview-visual').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+
+    $('quick-view-visual').addEventListener('click', function () {
+      quickView = 'visual'; renderQuickPreview(); applyQuickView();
+    });
+    $('quick-view-yaml').addEventListener('click', function () {
+      quickView = 'yaml'; renderQuickPreview(); applyQuickView();
+    });
+
+    // 可视化分组卡：点击展开、拖动调整分组顺序
+    var gbox = $('quick-groups');
+    gbox.addEventListener('click', function (e) {
+      if (e.target.closest('.drag-handle')) return;
+      var head = e.target.closest('[data-qgtoggle]'); if (!head) return;
+      var name = head.getAttribute('data-qgtoggle');
+      quickOpenGroups[name] = !quickOpenGroups[name];
+      renderQuickPreview();
+    });
+    gbox.addEventListener('dragstart', function (e) {
+      if (e.target.closest && e.target.closest('button,input,textarea')) { e.preventDefault(); return; }
+      var card = e.target.closest('.quick-group'); if (!card) return;
+      quickDragGroup = card.getAttribute('data-qgroup');
+      card.classList.add('dragging');
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', quickDragGroup); } catch (err) { /* 忽略 */ } }
+    });
+    gbox.addEventListener('dragover', function (e) {
+      if (!quickDragGroup) return;
+      var card = e.target.closest('.quick-group'); if (!card) return;
+      e.preventDefault();
+      clearQuickMarks(gbox);
+      if (card.getAttribute('data-qgroup') === quickDragGroup) return;
+      var r = card.getBoundingClientRect();
+      card.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after');
+    });
+    gbox.addEventListener('drop', function (e) {
+      if (!quickDragGroup) return;
+      var card = e.target.closest('.quick-group'); if (!card) return;
+      e.preventDefault();
+      var target = card.getAttribute('data-qgroup');
+      var dragName = quickDragGroup;
+      quickDragGroup = null;
+      var r = card.getBoundingClientRect();
+      var after = e.clientY >= r.top + r.height / 2;
+      clearQuickMarks(gbox);
+      if (!target || target === dragName) return;
+      var res = Core.moveGroup(state, dragName, target, after);
+      if (!res.ok) { toast(res.error, false); return; }
+      if (!loadIssue) save();
+      renderQuickPreview();
+      renderPreview();
+      renderYaml();
+      toast(t('分组顺序已更新'), true);
+    });
+    gbox.addEventListener('dragend', function () { quickDragGroup = null; clearQuickMarks(gbox); });
+
+    // 节点列表拖动调整全局顺序
+    var nbox = $('quick-node-list');
+    nbox.addEventListener('dragstart', function (e) {
+      var row = e.target.closest ? e.target.closest('.quick-node-row[draggable="true"]') : null;
+      if (!row) return;
+      quickDragNode = row.getAttribute('data-qnode');
+      row.classList.add('dragging');
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', quickDragNode); } catch (err) { /* 忽略 */ } }
+    });
+    nbox.addEventListener('dragover', function (e) {
+      if (!quickDragNode) return;
+      var row = e.target.closest('.quick-node-row[draggable="true"]'); if (!row) return;
+      e.preventDefault();
+      clearQuickMarks(nbox);
+      if (row.getAttribute('data-qnode') === quickDragNode) return;
+      var r = row.getBoundingClientRect();
+      row.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after');
+    });
+    nbox.addEventListener('drop', function (e) {
+      if (!quickDragNode) return;
+      var row = e.target.closest('.quick-node-row[draggable="true"]'); if (!row) return;
+      e.preventDefault();
+      var targetId = row.getAttribute('data-qnode');
+      var dragId = quickDragNode;
+      quickDragNode = null;
+      var r = row.getBoundingClientRect();
+      var after = e.clientY >= r.top + r.height / 2;
+      clearQuickMarks(nbox);
+      if (!targetId || targetId === dragId) return;
+      var ids = state.nodes.map(function (n) { return n.id; });
+      var res = Core.reorderGroupNode(state, ids, dragId, targetId, after);
+      if (!res.ok) { toast(res.error, false); return; }
+      state.settings.quickNodeOrder = state.nodes.map(function (n) { return Core.nodeIdentity(n); });
+      if (!loadIssue) save();
+      renderQuickPreview();
+      renderPreview();
+      renderYaml();
+      toast(t('节点顺序已更新'), true);
+    });
+    nbox.addEventListener('dragend', function () { quickDragNode = null; clearQuickMarks(nbox); });
+
+    $('quick-download-btn').addEventListener('click', function () {
+      if (quickDebounce) { clearTimeout(quickDebounce); quickDebounce = null; applyQuickSources(); if (!loadIssue) save(); }
+      var y = Core.generateFullYaml(state);
+      download('clash-config.yaml', y, 'text/yaml');
+      msg($('quick-action-msg'), t('已下载配置'), true);
+    });
+    $('quick-sublink-btn').addEventListener('click', function () {
+      var out = $('quick-action-msg');
+      if (quickDebounce) { clearTimeout(quickDebounce); quickDebounce = null; applyQuickSources(); if (!loadIssue) save(); refreshQuickAfterApply(false); }
+      var y = Core.generateFullYaml(state);
+      buildSubscriptionLink(y).then(function (url) {
+        $('quick-sub-url').value = url;
+        msg($('quick-sub-msg'), url.length > 8000 ? t('节点较多，订阅链接较长；如客户端无法拉取请改用下载配置') : '', url.length <= 8000);
+        $('quick-sub-modal').hidden = false;
+        msg(out, t('订阅链接已生成'), true);
+      }).catch(function (e) {
+        msg(out, t('生成订阅链接失败：{0}', (e && e.message) || e), false);
+      });
+    });
+    $('quick-sub-close').addEventListener('click', function () { $('quick-sub-modal').hidden = true; });
+    $('quick-sub-close2').addEventListener('click', function () { $('quick-sub-modal').hidden = true; });
+    $('quick-sub-copy').addEventListener('click', function () {
+      var inp = $('quick-sub-url');
+      if (!inp.value) return;
+      copyText(inp.value);
+      msg($('quick-sub-msg'), t('已复制订阅链接'), true);
+    });
+
+    // 模板广场弹窗
+    $('quick-template-close').addEventListener('click', function () { $('quick-template-modal').hidden = true; });
+    $('quick-template-builtins').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-tpl-apply]'); if (!btn) return;
+      var id = btn.getAttribute('data-tpl-apply');
+      var res = Core.applyTemplate(state, id);
+      if (!res.ok) { msg($('quick-template-msg'), res.error, false); return; }
+      if (!loadIssue) save();
+      $('quick-template-modal').hidden = true;
+      renderAll();
+      applyI18n();
+      var tpl = Core.TEMPLATES.filter(function (x) { return x.id === id; })[0];
+      toast(t('已应用模板：{0}', t(tpl.name)), true);
+    });
+    $('quick-template-save').addEventListener('click', function () {
+      var name = String($('quick-template-name').value || '').trim();
+      if (!name) { msg($('quick-template-msg'), t('请填写模板名称'), false); return; }
+      var arr = readCustomTemplates();
+      if (arr.some(function (x) { return x.name === name; })) { msg($('quick-template-msg'), t('模板「{0}」已经存在', name), false); return; }
+      arr.push({ id: Core.uid(), name: name, createdAt: Date.now(), settings: snapshotQuickSettings(), rules: JSON.parse(JSON.stringify(state.rules || [])) });
+      writeCustomTemplates(arr);
+      $('quick-template-name').value = '';
+      renderTemplateModal();
+      msg($('quick-template-msg'), t('模板已保存'), true);
+    });
+    $('quick-template-list').addEventListener('click', function (e) {
+      var btn = e.target.closest('button'); if (!btn) return;
+      var arr = readCustomTemplates();
+      var id = btn.getAttribute('data-tpl-custom-apply') || btn.getAttribute('data-tpl-custom-del');
+      var rec = arr.filter(function (x) { return x.id === id; })[0];
+      if (!rec) return;
+      if (btn.hasAttribute('data-tpl-custom-apply')) { applyCustomTemplate(rec); return; }
+      if (!confirm(t('删除模板「{0}」？', rec.name))) return;
+      writeCustomTemplates(arr.filter(function (x) { return x.id !== id; }));
+      renderTemplateModal();
+      msg($('quick-template-msg'), t('模板已删除'), true);
+    });
+  }
+
   // ---------------------------------------------------------------- 事件绑定
   function bind() {
     document.querySelectorAll('.tab-btn').forEach(function (btn) {
@@ -629,7 +1440,7 @@
     });
     $('reset-rules-btn').addEventListener('click', function () {
       if (!window.confirm(t('确定要恢复默认分流规则吗？'))) return;
-      state.rules = Core.defaultRules();
+      state.rules = Core.defaultRules(state.settings.template);
       save(); renderRules(); applyI18n();
       msg($('rule-msg'), t('已恢复默认规则'), true);
     });
@@ -1411,8 +2222,19 @@
   // 仅在正常加载时回写（持久化旧数据迁移）；损坏数据已另存备份，绝不覆盖原存储
   if (!loadIssue) save();
   bind();
+  bindQuick();
   syncRuleType();
   renderAll();
+  // 初始界面模式：网页版默认快捷模式，桌面/安卓原生默认高级模式；用户切换后记住选择
+  document.body.classList.toggle('quick-mode', uiMode === 'quick');
+  if ($('quick-app')) $('quick-app').hidden = uiMode !== 'quick';
+  if (uiMode === 'quick') {
+    syncQuickSourcesWithState();
+    applyQuickSources();
+    if (!loadIssue) save();
+    renderQuick();
+    applyI18n($('quick-app'));
+  }
   if (loadIssue) {
     if (loadIssue.kind === 'corrupt') {
       toast(loadIssue.backupKey

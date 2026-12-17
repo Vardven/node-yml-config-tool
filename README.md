@@ -52,7 +52,7 @@
 ### 配置导出与防泄漏
 
 - 一键生成完整 mihomo / Clash YAML：全局、sniffing、TUN、DNS、策略组、规则集；本地节点与订阅（`proxy-providers`）合并成一份统一配置，可复制或下载 `.yaml` 导入 Clash Verge / mihomo 使用。
-- 网页版可免费部署到 Cloudflare Workers / Pages（静态 `www/`），在浏览器里导入节点、订阅并实时预览分组、导出统一配置；数据保存在当前浏览器本地。
+- 网页版默认进入**快捷模式**单页配置生成器：导入订阅链接/粘贴节点 → 选择模板（精简版/标准版/完整版/模板广场）→ 右侧实时可视化预览分流组与节点（支持拖动排序）→ 下载配置或生成订阅链接；可一键切换到「高级模式」使用完整编辑器。数据保存在当前浏览器本地。
 - **DNS 设置**：
   - **Bettbox 方案**（默认）：按服务分家解析，国内域名直连解析，国外服务域名走各自代理组；DoH（`223.5.5.5`、`doh.pub` 等）、fake-ip 与 `nameserver-policy` / `fake-ip-filter`。
   - **经典方案**：国内主解析 + 国外兜底校验，并做了防泄漏加固——仅监听 `127.0.0.1:53`、`default-nameserver` 与国内 `nameserver` 使用 IP 型 DoH（无明文 UDP 引导）、`fallback` 全部为加密 DNS 且经「默认代理」查询、节点/直连域名由国内 DoH 直连解析；`fake-ip-filter` 与 `nameserver-policy` 同样包含 LAN/私有域名及内网域名例外。
@@ -106,7 +106,14 @@
   | 预览命令 | `npx wrangler preview`（也可改为 `npx wrangler versions upload`） |
 
   > 依赖会由 Workers Builds 自动安装；本仓库的 Electron / Capacitor 依赖对网页版无用，若想跳过安装加快构建，可在 Worker 的 **Settings → Build → Build variables and secrets** 添加 `SKIP_DEPENDENCY_INSTALL=1`。
-- **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管，发布目录填 `www`。
+- **网页版（快捷模式）**：
+  - 左侧节点源：**订阅链接**（导出为 `proxy-providers`，由 Clash 客户端拉取）与**粘贴节点**（支持分享链接、Base64 订阅内容、Clash YAML 的 `proxies`），可折叠、删除、拖动排序；粘贴 `proxy-providers` 但无节点时给出中文提示（浏览器无法自动拉取）。
+  - **模板**：精简版（基础代理组 + 国内外分流，16 组 / 6 规则集）、标准版（常用代理组 + 常用规则，24 组 / 25 规则集）、完整版（全部分组 + 全部规则，30 组 / 36 规则集）；切换模板只重建默认规则，目标有效的自定义规则保留，指向被裁掉服务组的规则自动丢弃。「模板广场」可查看内置模板，也可把当前分组/规则/设置保存为本机自定义模板后再应用。
+  - **右侧预览**：核心统计（节点 / 代理组 / 规则集）、分组卡片（显示类型与默认项，点击展开成员，拖动卡片调整 `proxy-groups` 顺序）、节点列表（拖动调整 `proxies` 顺序）；可切换「YAML」实时查看生成结果。
+  - **下载配置**：下载 `clash-config.yaml` 导入 Clash Verge / mihomo。
+  - **生成订阅链接**：把当前 YAML gzip 压缩后编码进 `/api/sub?c=…`，由 `worker/index.mjs` 直接回传 YAML（无状态，服务器不保存任何数据）；链接在支持压缩的浏览器生成，包含节点信息请勿公开分享，节点变更后需重新生成。该功能依赖 Cloudflare Workers 部署（`wrangler.jsonc` 已配置 `main: worker/index.mjs` 且由 Worker 接管 `/api/*`）；若只把 `www/` 静态托管到 Pages/Vercel 等平台，请使用「下载配置」。
+  - 模板与节点源顺序、节点顺序均保存在本机 `localStorage`；桌面端/安卓原生默认仍为高级模式，可在顶部按钮切换。
+- **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管（页面可用，但 `/api/sub` 订阅链接不可用）；完整功能请在 Cloudflare Workers 部署整个仓库。
 - **本地运行**：
 
   ```bash
@@ -187,7 +194,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置等 **38 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、快捷模式模板与订阅 Worker 等 **42 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -202,6 +209,8 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 
 ```text
 .
+├── worker/
+│   └── index.mjs               # Cloudflare Worker：/api/sub 无状态回传订阅 YAML
 ├── www/                        # 网页应用本体（无构建步骤，多端共用）
 │   ├── index.html
 │   ├── css/style.css
@@ -223,7 +232,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（38 项）
+│   └── regression.test.js      # 回归测试（42 项）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）
@@ -231,7 +240,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── .github/workflows/          # Windows / macOS / Android 云端构建发布
 ├── capacitor.config.json
 ├── package.json                # 依赖、脚本、electron-builder 配置
-├── wrangler.jsonc              # Cloudflare Workers 静态资源部署配置
+├── wrangler.jsonc              # Cloudflare Workers 部署配置（静态页面 + /api/sub Worker）
 ├── CHANGELOG.md
 ├── LICENSE
 └── README.md

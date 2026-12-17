@@ -587,8 +587,45 @@
     { name: 'Netflix', icon: 'common/Netflix.svg', direct: false, defaultSelected: '' },
     { name: 'Crypto', icon: 'common/Bitcoin.svg', direct: false, defaultSelected: '日本' }
   ];
-  function defaultRules() {
-    return [
+  // 网页版「配置生成器」模板：不同档位裁剪服务分组与默认规则（节点/订阅/自定义分组始终保留）
+  var TEMPLATES = [
+    { id: 'lite', name: '精简版', desc: '基础代理组 + 国内外分流' },
+    { id: 'standard', name: '标准版', desc: '常用代理组 + 常用规则' },
+    { id: 'full', name: '完整版', desc: '全部分组 + 全部规则' }
+  ];
+  var STANDARD_SERVICE_NAMES = ['AI', 'YouTube', 'FCM', 'Google', 'Telegram', 'GitHub', 'Microsoft', 'Apple'];
+  function normalizeTemplate(id) {
+    if (id === 'lite' || id === 'standard' || id === 'full') return id;
+    return 'full';
+  }
+  function templateServiceNames(template) {
+    var tpl = normalizeTemplate(template);
+    if (tpl === 'lite') return [];
+    if (tpl === 'standard') return STANDARD_SERVICE_NAMES.slice();
+    return SERVICE_GROUP_DEFS.map(function (s) { return s.name; });
+  }
+  function enabledServiceDefs(state) {
+    var names = templateServiceNames(state && state.settings && state.settings.template);
+    return SERVICE_GROUP_DEFS.filter(function (sv) { return names.indexOf(sv.name) !== -1; });
+  }
+  function templateBaseTargets(template) {
+    var out = ['默认代理', '手动选择', 'AdBlock', '直连'].concat(templateServiceNames(template)).concat(REGION_NAMES).concat(['其他节点', 'DIRECT', 'REJECT', 'PASS', 'REJECT-DROP']);
+    return out;
+  }
+  function defaultRules(template) {
+    var tpl = normalizeTemplate(template);
+    if (tpl === 'lite') {
+      return [
+        { type: 'RULE-SET', payload: 'private', target: 'DIRECT' },
+        { type: 'RULE-SET', payload: 'private_ip', target: 'DIRECT', noResolve: true },
+        { type: 'RULE-SET', payload: 'category-ads', target: 'AdBlock' },
+        { type: 'RULE-SET', payload: 'geolocation-cn', target: '直连' },
+        { type: 'RULE-SET', payload: 'geolocation-!cn', target: '默认代理' },
+        { type: 'RULE-SET', payload: 'cn_ip', target: '直连' },
+        { type: 'MATCH', payload: '', target: '默认代理' }
+      ].map(function (r) { r.builtin = true; return r; });
+    }
+    var all = [
       { type: 'RULE-SET', payload: 'private', target: 'DIRECT' },
       { type: 'RULE-SET', payload: 'private_ip', target: 'DIRECT', noResolve: true },
       { type: 'RULE-SET', payload: 'category-ads', target: 'AdBlock' },
@@ -629,6 +666,60 @@
       { type: 'RULE-SET', payload: 'netflix_ip', target: 'Netflix' },
       { type: 'MATCH', payload: '', target: '默认代理' }
     ].map(function (r) { r.builtin = true; return r; });
+    if (tpl === 'standard') {
+      var allowed = {};
+      templateBaseTargets('standard').forEach(function (n) { allowed[n] = true; });
+      return all.filter(function (r) { return allowed[r.target]; });
+    }
+    return all;
+  }
+  function templateAllowedTargets(state, template) {
+    var allowed = {};
+    templateBaseTargets(template).forEach(function (n) { allowed[n] = true; });
+    if (state) {
+      listGroups(state).forEach(function (g) { if (g.custom) allowed[g.name] = true; });
+      subscriptionGroupNames(state).forEach(function (n) { allowed[n] = true; });
+    }
+    return allowed;
+  }
+  // 切换模板：重建内置规则（保留目标仍有效的自定义规则，放到 MATCH 之前），清空分组拖动顺序
+  function applyTemplate(state, templateId) {
+    if (templateId !== 'lite' && templateId !== 'standard' && templateId !== 'full') {
+      return { ok: false, error: ct('未知模板：{0}', templateId) };
+    }
+    if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+    state.settings.template = templateId;
+    var allowed = templateAllowedTargets(state, templateId);
+    var defaults = defaultRules(templateId);
+    var kept = [], dropped = 0;
+    (state.rules || []).forEach(function (r) {
+      if (!r || r.builtin) return;
+      if (r.type === 'MATCH' || allowed[r.target]) kept.push(r);
+      else dropped++;
+    });
+    var matchIdx = defaults.length - 1;
+    if (matchIdx >= 0 && defaults[matchIdx].type === 'MATCH') {
+      state.rules = defaults.slice(0, matchIdx).concat(kept, defaults.slice(matchIdx));
+    } else {
+      state.rules = defaults.concat(kept);
+    }
+    state.settings.groupOrder = [];
+    return { ok: true, template: templateId, dropped: dropped };
+  }
+  function templateStats(state, templateId) {
+    var id = normalizeTemplate(templateId);
+    var tpl = TEMPLATES.filter(function (t) { return t.id === id; })[0];
+    var rules = defaultRules(id);
+    var sets = {};
+    rules.forEach(function (r) { if (r.type === 'RULE-SET') sets[r.payload] = true; });
+    var customG = state ? listGroups(state).filter(function (g) { return g.custom; }).length : 0;
+    var subG = state ? subscriptionGroupNames(state).length : 0;
+    return {
+      id: id, name: tpl.name, desc: tpl.desc,
+      nodes: state ? state.nodes.length : 0,
+      groups: 16 + templateServiceNames(id).length + customG + subG,
+      ruleSets: Object.keys(sets).length
+    };
   }
   // MATCH 之后的自定义规则是死规则：生成 YAML 时截断到第一个 MATCH（含）为止，
   // UI 用 countRulesAfterMatch() 提示用户把规则移到 MATCH 之前。
@@ -712,7 +803,11 @@
   // 规则可选目标：Bettbox 服务组 + 直接装节点的策略组 + 自定义分组 + 订阅分组 + DIRECT/REJECT
   function ruleTargets(state) {
     var out = [];
-    SERVICE_GROUPS.forEach(function (n) { if (out.indexOf(n) === -1) out.push(n); });
+    var tplServices = templateServiceNames(state && state.settings && state.settings.template);
+    SERVICE_GROUPS.forEach(function (n) {
+      if (tplServices.indexOf(n) === -1 && ['默认代理', 'AdBlock', '直连'].indexOf(n) === -1) return;
+      if (out.indexOf(n) === -1) out.push(n);
+    });
     POLICY_GROUPS.forEach(function (p) { if (out.indexOf(p.name) === -1) out.push(p.name); });
     listGroups(state).forEach(function (g) {
       if (g.custom && out.indexOf(g.name) === -1) out.push(g.name);
@@ -775,7 +870,7 @@
     var out = ['默认代理', '手动选择'];
     listGroups(state).forEach(function (g) { if (g.custom) out.push(g.name); });
     subscriptionGroupNames(state).forEach(function (n) { out.push(n); });
-    SERVICE_GROUP_DEFS.forEach(function (s) { out.push(s.name); });
+    enabledServiceDefs(state).forEach(function (s) { out.push(s.name); });
     out.push('AdBlock', '直连');
     REGION_NAMES.forEach(function (n) { out.push(n); });
     out.push('其他节点');
@@ -854,7 +949,7 @@
       groups.push({ name: n, kind: 'subscription', groupType: 'select', defaultSelected: '', options: [], nodes: [], nodeCount: 0, providerNotes: [] });
     });
     var svcBase = ['默认代理', '手动选择'].concat(REGION_NAMES, ['其他节点']);
-    SERVICE_GROUP_DEFS.forEach(function (sv) {
+    enabledServiceDefs(state).forEach(function (sv) {
       var opts = svcBase.slice();
       if (sv.direct) opts.push('直连');
       groups.push({ name: sv.name, kind: 'service', groupType: 'select', defaultSelected: sv.defaultSelected || '', options: opts, nodes: [], nodeCount: 0, providerNotes: [] });
@@ -1138,6 +1233,7 @@
     out.push('');
 
     var settings = state.settings || {};
+    var tplServices = templateServiceNames(settings.template);
 
     // tun（设置页开关：启用 TUN / 自动路由 / 严格路由 / 排除局域网；关闭时只输出 enable: false）
     var tunEnable = settings.tunEnable !== false;
@@ -1194,6 +1290,7 @@
       intranetPolicyLines.forEach(function (l) { out.push('    ' + l); });
       out.push('    rule-set:douyin: ["180.184.1.1#DIRECT", "180.184.2.2#DIRECT"]');
       [['ai', 'AI'], ['youtube', 'YouTube'], ['google', 'Google'], ['telegram', 'Telegram'], ['github', 'GitHub'], ['tiktok', 'TikTok'], ['twitter', 'Twitter'], ['meta', 'Meta'], ['netflix', 'Netflix'], ['cryptocurrency', 'Crypto']].forEach(function (pg) {
+        if (tplServices.indexOf(pg[1]) === -1) return;
         out.push('    rule-set:' + pg[0] + ': ["tcp://1.1.1.1#' + pg[1] + '", "8.8.8.8#' + pg[1] + '"]');
       });
       out.push('    "rule-set:cn,geolocation-cn,microsoft_cn,games_cn,apple_cn,nvidia_cn,synology": ' + dohDirect);
@@ -1283,6 +1380,7 @@
       pushGroup('手动选择', '  - {name: 手动选择, type: select, include-all: true, exclude-filter: "🇨🇳 直连"' + icon('common/Static.svg') + ', empty-fallback: REJECT}');
     }
     SERVICE_GROUP_DEFS.forEach(function (sv) {
+      if (tplServices.indexOf(sv.name) === -1) return;
       var members = svcBase.slice();
       if (sv.direct) members.push('直连');
       var line = '  - {name: ' + sv.name + ', type: select, proxies: [' + members.join(', ') + ']';
@@ -1319,6 +1417,11 @@
     out.push('rules:');
     var ruleList = (state.rules && state.rules.length) ? state.rules : [{ type: 'MATCH', payload: '', target: '默认代理' }];
     ruleList = rulesForExport(ruleList);
+    // 只输出目标策略组确实存在的规则（模板裁剪服务组后，旧规则或自定义规则指向被裁掉的组会生成坏配置）
+    var validTargets = { DIRECT: true, REJECT: true, 'REJECT-DROP': true, PASS: true, GLOBAL: true };
+    groupEntries.forEach(function (ge) { validTargets[ge.name] = true; });
+    ruleList = ruleList.filter(function (r) { return r && validTargets[r.target]; });
+    if (!ruleList.length) ruleList = [{ type: 'MATCH', payload: '', target: '默认代理' }];
     ruleList.forEach(function (r) {
       if (r.name) out.push('  # ' + String(r.name).replace(/[\r\n]+/g, ' '));
       if (r.type === 'MATCH') { out.push('  - MATCH,' + r.target); return; }
@@ -1687,6 +1790,11 @@
     isPolicyGroup: isPolicyGroup,
     policyGroupMembers: policyGroupMembers,
     subscriptionGroupNames: subscriptionGroupNames,
+    TEMPLATES: TEMPLATES,
+    normalizeTemplate: normalizeTemplate,
+    templateServiceNames: templateServiceNames,
+    applyTemplate: applyTemplate,
+    templateStats: templateStats,
     defaultRules: defaultRules,
     countRulesAfterMatch: countRulesAfterMatch,
     rulesForExport: rulesForExport,
