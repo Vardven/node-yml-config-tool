@@ -1,1 +1,17 @@
-{"appId":"com.nodeyml.configtool","appName":"Clash YML 配置工具","bundledWebRuntime":false,"plugins":{"CapacitorHttp":{"enabled":true}},"webDir":"www"}
+{
+  "appId": "com.nodeyml.configtool",
+  "appName": "Clash YML 配置工具",
+  "bundledWebRuntime": false,
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}

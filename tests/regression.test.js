@@ -905,6 +905,32 @@ test('16.1 桌面端主进程：窗口状态记忆、单实例、快捷键菜单
 });
 
 // ---------------------------------------------------------------------------
+// 17) 移动端（Capacitor / PWA / 移动浏览器）
+// ---------------------------------------------------------------------------
+test('17.1 移动端适配：PWA 清单、Capacitor 安全配置、安全区/触控样式与返回键关闭弹窗', function () {
+  var root = path.join(__dirname, '..');
+  var manifest = JSON.parse(fs.readFileSync(path.join(root, 'www', 'manifest.webmanifest'), 'utf8'));
+  assert.strictEqual(manifest.display, 'standalone', 'PWA 应独立显示');
+  assert.strictEqual(manifest.theme_color, '#2563eb', '主题色应与应用主色一致');
+  assert.strictEqual(manifest.background_color, '#eef3fa', '背景色应与新设计一致');
+  assert.strictEqual(manifest.scope, './', 'PWA 作用域应为相对路径');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2 && manifest.icons.some(function (i) { return i.purpose === 'maskable'; }), '清单应包含普通与 maskable 图标');
+  var cap = JSON.parse(fs.readFileSync(path.join(root, 'capacitor.config.json'), 'utf8'));
+  assert.strictEqual(cap.webDir, 'www', 'Capacitor 静态目录应为 www');
+  assert.strictEqual(cap.server.androidScheme, 'https', 'Android 应使用 https scheme');
+  assert.strictEqual(cap.android.allowMixedContent, false, '禁止混合内容');
+  assert.strictEqual(cap.android.webContentsDebuggingEnabled, false, '发布配置关闭 WebView 调试');
+  var css = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  ['env(safe-area-inset-top)', 'env(safe-area-inset-left)', 'touch-action: manipulation', '.modal::before', 'prefers-reduced-motion', '.bn-item.active'].forEach(function (k) {
+    assert.ok(css.indexOf(k) !== -1, '缺少移动端样式：' + k);
+  });
+  var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  assert.ok(html.indexOf('viewport-fit=cover') !== -1 && html.indexOf('apple-mobile-web-app-capable') !== -1 && html.indexOf('format-detection') !== -1, '页面应包含移动端/PWA 元信息');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  assert.ok(appSrc.indexOf('modalHistoryPushed') !== -1 && appSrc.indexOf("window.addEventListener('popstate'") !== -1 && appSrc.indexOf("history.pushState({ modal: id }") !== -1, '弹窗应接入浏览器/硬件返回键关闭逻辑');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
