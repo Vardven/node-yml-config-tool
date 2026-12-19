@@ -1,9 +1,11 @@
 // Electron 主进程：打开 www/index.html，数据由页面自己的 localStorage 保存
-const { app, BrowserWindow, Menu, shell, ipcMain, net } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, net, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
 const { normalizeDigest, verifyFileDigest } = require('./update-verify');
+
+app.setName('Clash YML 配置工具');
+if (process.platform === 'win32') app.setAppUserModelId('com.nodeyml.configtool');
 
 // 页面「解析订阅」拉取订阅链接用：主进程发请求不受浏览器跨域限制，也能带 User-Agent
 ipcMain.handle('fetch-text', async (event, url, headers) => {
@@ -120,11 +122,8 @@ ipcMain.handle('download-update', async (event, url, filename, size, digest) => 
 
 // 启动安装程序：用 shell.openPath（等同于在资源管理器里双击，走系统
 // ShellExecute）——安装包清单要求管理员时系统自动弹 UAC，不需要区分
-// 是否提权，也完全不经过 PowerShell。v1.0.31 曾用 ps1 脚本启动，真机
-// 日志（update.log）证明三次尝试脚本一次都没执行（只有主进程的
-// scheduled 行、从来没有脚本的运行行），疑为执行策略或安全软件拦截，
-// 在用户机器上无法排除，故 v1.0.35 起弃用。openPath 报错才退回 cmd
-// 延迟启动。每一步都写 update.log，出问题仍可定位。
+// 是否提权，也完全不经过 PowerShell。openPath 报错才退回 cmd 延迟启动；
+// 每一步都写 update.log，出问题仍可定位。
 function launchInstaller(filePath, elevate) {
   updateLog('installer launch via openPath ' + path.basename(filePath));
   shell.openPath(filePath).then((err) => {
@@ -152,37 +151,154 @@ function launchDelayedPlain(filePath) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 桌面窗口：记忆大小/位置/最大化；单实例；保持自定义顶栏简洁（隐藏原生菜单栏，
+// 但保留编辑/视图快捷键菜单）；外链系统浏览器打开；禁止页面内跳转与打包后的调试快捷键。
+// ---------------------------------------------------------------------------
+function windowStateFile() {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+function loadWindowState() {
+  const def = { width: 1360, height: 900, maximized: false };
+  try {
+    const s = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8'));
+    if (!s || typeof s !== 'object') return def;
+    return {
+      width: Math.max(960, Math.min(Number(s.width) || def.width, 4096)),
+      height: Math.max(640, Math.min(Number(s.height) || def.height, 2400)),
+      x: typeof s.x === 'number' && isFinite(s.x) ? s.x : undefined,
+      y: typeof s.y === 'number' && isFinite(s.y) ? s.y : undefined,
+      maximized: !!s.maximized
+    };
+  } catch (e) { return def; }
+}
+function saveWindowState(win) {
+  try {
+    if (!win || win.isDestroyed()) return;
+    const b = win.getNormalBounds();
+    fs.writeFileSync(windowStateFile(), JSON.stringify({
+      width: b.width, height: b.height, x: b.x, y: b.y, maximized: win.isMaximized()
+    }));
+  } catch (e) { /* 忽略写入失败 */ }
+}
+function stateIsVisible(saved, width, height) {
+  if (typeof saved.x !== 'number' || typeof saved.y !== 'number') return false;
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return saved.x < a.x + a.width - 80 && saved.x + width > a.x + 80 && saved.y >= a.y - 20 && saved.y < a.y + a.height - 80;
+  });
+}
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = [];
+  if (isMac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' }, { role: 'quit' }
+      ]
+    });
+  }
+  template.push({
+    label: '编辑',
+    submenu: [
+      { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+      { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }
+    ]
+  });
+  const viewMenu = [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }];
+  if (!app.isPackaged) {
+    viewMenu.push({ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' });
+  }
+  template.push({ label: '视图', submenu: viewMenu });
+  template.push({
+    label: '窗口',
+    submenu: isMac
+      ? [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }]
+      : [{ role: 'minimize' }, { role: 'close' }]
+  });
+  template.push({
+    label: '帮助',
+    submenu: [
+      { label: 'GitHub 仓库', click: () => shell.openExternal('https://github.com/Vardven/node-yml-config-tool') },
+      { label: '发布页 / 检查更新', click: () => shell.openExternal('https://github.com/Vardven/node-yml-config-tool/releases/latest') }
+    ]
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow() {
-  const win = new BrowserWindow({
-    width: 1100,
-    height: 800,
-    minWidth: 360,
-    minHeight: 560,
+  const saved = loadWindowState();
+  const winOpts = {
+    width: saved.width,
+    height: saved.height,
+    minWidth: 960,
+    minHeight: 640,
+    show: false,
+    backgroundColor: '#eef3fa',
     title: 'Clash YML 配置工具',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      spellcheck: false
     }
+  };
+  if (stateIsVisible(saved, saved.width, saved.height)) { winOpts.x = saved.x; winOpts.y = saved.y; }
+  const win = new BrowserWindow(winOpts);
+  // Windows / Linux 隐藏原生菜单栏，保持顶部自定义栏简洁；快捷键仍由菜单加速键提供
+  if (process.platform !== 'darwin') win.setMenuBarVisibility(false);
+  win.once('ready-to-show', () => {
+    win.show();
+    if (saved.maximized) win.maximize();
   });
-  Menu.setApplicationMenu(null);
+  win.on('close', () => saveWindowState(win));
   // 页面里的 GitHub 等外链用系统浏览器打开，不在软件窗口里跳转
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      shell.openExternal(url);
-    }
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // 阻止页面被导航到其它地址（外链交给系统浏览器）
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) {
+      e.preventDefault();
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    }
+  });
+  // 打包后禁用调试快捷键（F12 / Ctrl+Shift+I / Cmd+Opt+I）
+  win.webContents.on('before-input-event', (event, input) => {
+    if (!app.isPackaged) return;
+    const key = String(input.key || '').toLowerCase();
+    if (key === 'f12' || (input.control && input.shift && key === 'i') || (input.meta && input.alt && key === 'i')) {
+      event.preventDefault();
+    }
+  });
   win.loadFile(path.join(__dirname, '..', 'www', 'index.html'));
+  return win;
 }
 
-app.whenReady().then(() => {
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+// 单实例：重复启动时聚焦已有窗口，避免多窗口写同一份本地数据
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
   });
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.whenReady().then(() => {
+    buildMenu();
+    createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
