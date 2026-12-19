@@ -61,9 +61,9 @@
     if (!Array.isArray(s.settings.quickSources)) {
       var qs = [];
       (s.subscriptions || []).forEach(function (sub) {
-        qs.push({ id: Core.uid(), kind: 'url', url: sub.url || '', subId: sub.id, collapsed: false });
+        qs.push({ id: Core.uid(), kind: 'url', name: sub.name || '', url: sub.url || '', subId: sub.id, collapsed: false });
       });
-      if (!qs.length) qs.push({ id: Core.uid(), kind: 'url', url: '', subId: '', collapsed: false });
+      if (!qs.length) qs.push({ id: Core.uid(), kind: 'url', name: '', url: '', subId: '', collapsed: false });
       qs.push({ id: Core.uid(), kind: 'paste', content: '', collapsed: false });
       s.settings.quickSources = qs;
     }
@@ -621,11 +621,16 @@
       if (src.kind === 'url') {
         if (typeof src.url !== 'string') src.url = '';
         if (typeof src.subId !== 'string') src.subId = '';
+        if (typeof src.name !== 'string') {
+          // 旧数据没有 name：沿用已关联订阅的当前名称（含高级模式里改过的名字）
+          var linkedSub = src.subId ? (state.subscriptions || []).filter(function (x) { return x && x.id === src.subId; })[0] : null;
+          src.name = linkedSub && linkedSub.name ? String(linkedSub.name) : '';
+        }
       } else if (typeof src.content !== 'string') src.content = '';
       if (typeof src.collapsed !== 'boolean') src.collapsed = false;
     });
     if (!list.length) {
-      list.push({ id: Core.uid(), kind: 'url', url: '', subId: '', collapsed: false });
+      list.push({ id: Core.uid(), kind: 'url', name: '', url: '', subId: '', collapsed: false });
       list.push({ id: Core.uid(), kind: 'paste', content: '', collapsed: false });
     }
     return list;
@@ -642,7 +647,7 @@
     list.forEach(function (src) { if (src.kind === 'url' && src.subId) linked[src.subId] = true; });
     (state.subscriptions || []).forEach(function (sub) {
       if (!linked[sub.id]) {
-        list.push({ id: Core.uid(), kind: 'url', url: sub.url || '', subId: sub.id, collapsed: false });
+        list.push({ id: Core.uid(), kind: 'url', name: sub.name || '', url: sub.url || '', subId: sub.id, collapsed: false });
         linked[sub.id] = true;
       }
     });
@@ -702,7 +707,9 @@
     list.forEach(function (src) {
       if (src.kind !== 'url') return;
       src.err = '';
+      src.nameErr = '';
       var url = String(src.url || '').trim();
+      var nameInput = String(src.name || '').trim();
       if (!url) {
         if (src.subId) {
           state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
@@ -713,23 +720,44 @@
       if (!/^https?:\/\/\S+$/i.test(url)) { src.err = t('不是有效的 http(s) 链接'); return; }
       var sub = src.subId ? (state.subscriptions || []).filter(function (s) { return s.id === src.subId; })[0] : null;
       if (sub) {
-        if (sub.url !== url) {
-          if (state.subscriptions.some(function (s) { return s.id !== sub.id && s.url === url; })) { src.err = t('该订阅链接已经存在'); return; }
-          sub.url = url;
+        var urlChanged = sub.url !== url;
+        if (urlChanged && state.subscriptions.some(function (s) { return s.id !== sub.id && s.url === url; })) {
+          src.err = t('该订阅链接已经存在');
+          return;
         }
+        // 原来用的是按域名自动起的名字且这次改了链接：名称跟着新域名自动更新；自定义名称保持不变
+        var desiredInput = nameInput;
+        if (urlChanged && nameInput && nameInput === Core.autoSubName(sub.url)) desiredInput = '';
+        var desiredName = desiredInput || Core.autoSubName(url);
+        var nv = Core.validateSubscriptionName(state, desiredName, sub.id);
+        if (!nv.ok) { src.nameErr = nv.error; return; }
+        if (urlChanged) sub.url = url;
+        if (sub.name !== nv.name) sub.name = nv.name;
+        src.name = sub.name;
         desiredOrder.push(sub.id);
         return;
       }
       var same = (state.subscriptions || []).filter(function (s) { return s.url === url; })[0];
       if (same) {
         if (desiredOrder.indexOf(same.id) !== -1) { src.err = t('该订阅链接已经存在'); return; }
+        if (nameInput) {
+          var nv2 = Core.validateSubscriptionName(state, nameInput, same.id);
+          if (!nv2.ok) { src.nameErr = nv2.error; return; }
+          same.name = nv2.name;
+        }
+        src.name = same.name;
         src.subId = same.id;
         desiredOrder.push(same.id);
         return;
       }
-      var res = Core.addSubscription(state, '', url);
+      if (nameInput) {
+        var nv3 = Core.validateSubscriptionName(state, nameInput);
+        if (!nv3.ok) { src.nameErr = nv3.error; return; }
+      }
+      var res = Core.addSubscription(state, nameInput, url);
       if (!res.ok) { src.err = res.error; return; }
       src.subId = res.sub.id;
+      src.name = res.sub.name;
       desiredOrder.push(res.sub.id);
     });
     if (desiredOrder.length) {
@@ -798,13 +826,17 @@
         totalNodes += info.parsed || 0;
         if (info.hasProviders) anyProviders = true;
       } else {
+        var nameEl = document.querySelector('[data-qfield="name"][data-qid="' + src.id + '"]');
+        if (nameEl && document.activeElement !== nameEl && nameEl.value !== String(src.name || '')) nameEl.value = src.name || '';
         if (badge) {
-          if (src.err) { badge.className = 'quick-badge warn'; badge.textContent = t('链接无效'); }
+          if (src.nameErr) { badge.className = 'quick-badge warn'; badge.textContent = t('名称无效'); }
+          else if (src.err) { badge.className = 'quick-badge warn'; badge.textContent = t('链接无效'); }
           else if (src.subId) { badge.className = 'quick-badge info'; badge.textContent = t('订阅源'); }
           else { badge.className = 'quick-badge'; badge.textContent = ''; }
         }
         if (hint) {
-          if (src.err) { hint.className = 'quick-source-hint err'; hint.textContent = src.err; }
+          var linkErr = src.nameErr || src.err;
+          if (linkErr) { hint.className = 'quick-source-hint err'; hint.textContent = linkErr; }
           else { hint.className = 'quick-source-hint'; hint.textContent = ''; }
         }
       }
@@ -826,7 +858,8 @@
       var title = isUrl ? t('订阅链接 #{0}', idx + 1) : t('粘贴节点 #{0}', idx + 1);
       var body;
       if (isUrl) {
-        body = '<input class="quick-url-input" data-qfield="url" data-qid="' + esc(src.id) + '" type="url" value="' + esc(src.url || '') + '" placeholder="https://example.com/sub?token=xxx" autocomplete="off" spellcheck="false">';
+        body = '<input class="quick-name-input" data-qfield="name" data-qid="' + esc(src.id) + '" type="text" value="' + esc(src.name || '') + '" placeholder="' + esc(t('订阅名称（留空按域名自动命名）')) + '" maxlength="80" autocomplete="off" spellcheck="false">' +
+          '<input class="quick-url-input" data-qfield="url" data-qid="' + esc(src.id) + '" type="url" value="' + esc(src.url || '') + '" placeholder="https://example.com/sub?token=xxx" autocomplete="off" spellcheck="false">';
       } else {
         body = '<textarea class="quick-paste-input" data-qfield="content" data-qid="' + esc(src.id) + '" rows="5" placeholder="' + esc(t('在此粘贴节点分享链接（vless://、ss://…）、Base64 订阅内容或 Clash YAML（proxies）。')) + '">' + esc(src.content || '') + '</textarea>';
       }
@@ -1097,7 +1130,7 @@
 
     $('quick-add-url').addEventListener('click', function () {
       var list = ensureQuickSources();
-      var src = { id: Core.uid(), kind: 'url', url: '', subId: '', collapsed: false };
+      var src = { id: Core.uid(), kind: 'url', name: '', url: '', subId: '', collapsed: false };
       list.push(src);
       if (!loadIssue) save();
       renderQuickSources();
