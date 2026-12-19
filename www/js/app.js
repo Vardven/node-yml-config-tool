@@ -952,21 +952,40 @@
       if (first && first.focus) first.focus();
     }, 30);
   }
+  var modalHistoryPushed = false;
+  function hideModalEl(id) {
+    var m = $(id);
+    if (m) m.hidden = true;
+    if (!document.querySelector('.modal-mask:not([hidden])')) document.body.classList.remove('modal-open');
+  }
   function openModal(id) {
     var m = $(id);
     if (!m) return;
+    var wasHidden = m.hidden;
     m.hidden = false;
     document.body.classList.add('modal-open');
+    // 移动端硬件返回键 / 浏览器返回键：弹窗打开时先关闭弹窗，而不是直接退出应用或离开页面
+    if (wasHidden && !modalHistoryPushed) {
+      modalHistoryPushed = true;
+      try { history.pushState({ modal: id }, ''); } catch (e) { /* 忽略 */ }
+    }
   }
-  function closeModal(id) {
-    var m = $(id);
-    if (m) m.hidden = true;
-    var anyOpen = document.querySelector('.modal-mask:not([hidden])');
-    if (!anyOpen) document.body.classList.remove('modal-open');
+  function closeModal(id, fromHistory) {
+    hideModalEl(id);
+    if (modalHistoryPushed && !document.querySelector('.modal-mask:not([hidden])')) {
+      modalHistoryPushed = false;
+      if (!fromHistory) { try { history.back(); } catch (e) { /* 忽略 */ } }
+    }
   }
+  window.addEventListener('popstate', function () {
+    modalHistoryPushed = false;
+    document.querySelectorAll('.modal-mask').forEach(function (m) { m.hidden = true; });
+    document.body.classList.remove('modal-open');
+  });
   function closeAllModals() {
     document.querySelectorAll('.modal-mask').forEach(function (m) { m.hidden = true; });
     document.body.classList.remove('modal-open');
+    if (modalHistoryPushed) { modalHistoryPushed = false; try { history.back(); } catch (e) { /* 忽略 */ } }
   }
 
   function importCandidates(cands, parseErrs, out) {
@@ -1340,7 +1359,7 @@
     function fallback() {
       updating = false;
       $('update-now-btn').disabled = false;
-      $('update-modal').hidden = true;
+      closeModal('update-modal');
       msg($('update-check-msg'), t('软件内更新失败，已打开下载页'), false);
       window.open(updateReleaseUrl, '_blank');
     }
@@ -1384,7 +1403,7 @@
       }).catch(function () { fallback(); });
       return;
     }
-    $('update-modal').hidden = true;
+    closeModal('update-modal');
     window.open(updateReleaseUrl, '_blank');
   }
 

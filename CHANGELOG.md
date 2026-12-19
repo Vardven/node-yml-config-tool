@@ -14,7 +14,7 @@
 - **功能去重与整理**：订阅管理并入「导入源」卡片（订阅链接 / 粘贴节点共用同一数据源，支持自定义名称、节点数徽章、上下移、折叠、删除、拖动排序）；「添加节点」与「订阅 / 导入内容 / 解析订阅」合并到一个弹窗的两个标签页；移除重复的旧标签页导航与独立导出页（下载 / 复制 YAML 位于预览，JSON 备份与节点链接导出位于设置 → 数据与备份）。
 - **逻辑修复**：粘贴源只在内容变化时重建其名下节点，保留用户删除与排序（修复旧版每次生成或编辑都会把删掉的节点加回来、删除节点源后派生节点残留的问题）；删除节点源同步清理其订阅或派生节点；节点管理行内 ↑↓ 与预览拖动共享同一 `state.nodes` 顺序；规则与 DNS/TUN 等设置改动统一实时刷新预览与 YAML；弹窗支持 Esc / 点击遮罩关闭与滚动锁定。
 - **i18n**：7 种语言补充新版界面新增文案（导航、标签、空状态、错误提示）。
-- **测试**：回归测试更新 15.1，为统一界面结构校验（单一渲染入口、无重复模式、页面无重复 id、`app.js` 全部 `$()` 引用存在、明暗主题/安全区样式、6 种语言关键翻译）；Electron 冒烟覆盖桌面与 390px 移动视口、弹窗底部抽屉、主题切换、内网域名实时刷新等，共 **45 项**通过。
+- **测试**：回归测试更新 15.1，为统一界面结构校验（单一渲染入口、无重复模式、页面无重复 id、`app.js` 全部 `$()` 引用存在、明暗主题/安全区样式、6 种语言关键翻译）；Electron 冒烟覆盖桌面与 390px 移动视口、弹窗底部抽屉、主题切换、内网域名实时刷新等，共 **46 项**通过。
 
 ### 桌面端（Electron，`redesign/desktop` 分支）
 
@@ -23,6 +23,15 @@
 - **快捷键菜单**：Windows / Linux 隐藏原生菜单栏保持自定义顶栏简洁，但保留编辑（复制 / 粘贴 / 全选等）与视图（缩放）加速键；开发环境保留刷新 / 开发者工具，打包后禁用 F12 / Ctrl+Shift+I / Cmd+Opt+I。
 - **导航安全**：除 `setWindowOpenHandler` 外新增 `will-navigate` 拦截，页面不能跳转到外部地址，外链统一交给系统浏览器。
 - **回归测试**：新增 16.1 校验窗口记忆、单实例、菜单与安全配置，共 **45 项**通过。
+
+### 移动端（Android / Capacitor / 移动浏览器，`redesign/mobile` 分支）
+
+- **PWA 清单**：`manifest.webmanifest` 更新为独立显示（`standalone` + `display_override`、`scope: "./"`、`id`、`categories`、`lang`），主题色 `#2563eb`、背景色 `#eef3fa`，加入 `any` 与 `maskable` 两种用途图标。
+- **Capacitor 配置**：`androidScheme: "https"`、禁止明文与混合内容（`cleartext: false`、`allowMixedContent: false`）、关闭发布环境 WebView 调试（`webContentsDebuggingEnabled: false`），保留 `CapacitorHttp`。
+- **移动端交互与安全区**：补充顶部 `safe-area-inset-top`、左右安全区、横屏内边距；触控 `touch-action: manipulation` / 去除点击高亮；按钮最小高度 42px（小号 36px）、图标按钮 40px、底部导航当前项胶囊高亮；底部抽屉顶部把手；`prefers-reduced-motion` 关闭动画。
+- **返回键关闭弹窗**：打开弹窗时写入一条 history 状态，Android 硬件返回键 / 浏览器返回键先关闭弹窗而不是退出应用；手动关闭时同步回退历史记录，不污染返回栈。
+- **页面元信息**：`format-detection`（避免电话号码自动识别成链接）、`color-scheme: light dark`。
+- **回归测试**：新增 17.1 校验清单、Capacitor 安全项、安全区/触控样式与返回键逻辑，共 **46 项**通过。
 
 ### 修复 1.0.0 发布说明中列出的剩余审计问题
 
@@ -38,7 +47,7 @@
 - **快捷模式订阅源自定义名称**：订阅链接卡片新增「订阅名称」输入框（留空按域名自动命名），应用后写入订阅名并同步为预览里的订阅分组名与 `proxy-providers` 键；改名/新建走 `Core.validateSubscriptionName`，重名、内置保留名、YAML 特殊字符会标红「名称无效」并保留上一个有效名称；修改链接时按域名自动命名的名称自动跟随新域名，自定义名称保持不变；旧数据自动沿用已关联订阅的当前名称。补充 6 种语言词条与回归测试 14.4。
 - **便携版打包修复**：`scripts/patch-nsis.js` 给模板补丁同时写入 `!include "${BUILD_RESOURCES_DIR}\installer-details.nsh"`，`build/installer-details.nsh` 增加 include guard 并处理 portable 构建中 `customInit` 未展开导致的变量使用告警，修复 `electron-builder --win` 同时构建 NSIS 安装版与 portable 版时便携版因缺少 `YmlCopyExtractedTree` / NSIS `-WX` 6001 告警而失败的问题。
 - **Cloudflare 网页版部署修复**：`wrangler.jsonc` 的 Worker `name` 由 `clash-yml-config-tool` 统一为 `node-yml-config-tool`（与仓库/项目名一致，避免 Workers Builds 因名称不匹配构建失败）；`package.json` 新增 `wrangler` devDependency 与 `deploy` 脚本；README 修正「Deploy to Cloudflare」按钮链接为 `?url=https://github.com/Vardven/node-yml-config-tool`，并补充连接 GitHub 部署时各字段的填写说明。
-- 回归测试新增 10.1–10.4、11.1、12.1–12.3、13.1、14.1–14.4（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验、NSIS 逐文件明细、分流预览与分组/节点拖动排序、Cloudflare 部署配置、快捷模式三档模板与规则裁剪、订阅 Worker 编解码、订阅自定义名称与重名/保留名校验、高级模式左预览右手风琴布局），新增综合.4（精简版/标准版通过 `mihomo -t`），并重写 6.3 经典 DNS 断言，共 **45 项**全部通过；本地构建安装包并做了静默安装/覆盖升级/卸载实机验证。
+- 回归测试新增 10.1–10.4、11.1、12.1–12.3、13.1、14.1–14.4（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验、NSIS 逐文件明细、分流预览与分组/节点拖动排序、Cloudflare 部署配置、快捷模式三档模板与规则裁剪、订阅 Worker 编解码、订阅自定义名称与重名/保留名校验、高级模式左预览右手风琴布局），新增综合.4（精简版/标准版通过 `mihomo -t`），并重写 6.3 经典 DNS 断言，共 **46 项**全部通过；本地构建安装包并做了静默安装/覆盖升级/卸载实机验证。
 
 ## [1.0.0] — 2026-12-17
 

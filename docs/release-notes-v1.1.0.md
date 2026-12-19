@@ -41,11 +41,16 @@
   - 保留编辑 / 缩放快捷键菜单（Windows / Linux 隐藏原生菜单栏保持界面简洁）；开发模式保留刷新与开发者工具，打包后禁用 F12 / Ctrl+Shift+I / Cmd+Opt+I。
   - `will-navigate` 拦截页面跳转，外链统一走系统浏览器。
   - 更新包 SHA-256 校验、系统下载目录保存、NSIS 安装逐文件明细（含 portable 修复）保持不变。
-- **移动端（Android / Capacitor）**：见 `redesign/mobile` 分支变更（安全区、触控优化、PWA 清单、底部抽屉细节等）。
+- **移动端（Android / Capacitor / 移动浏览器，`redesign/mobile` 分支）**：
+  - PWA 清单支持独立显示、相对作用域、`any` 与 `maskable` 图标、新主题色与背景色。
+  - Capacitor 强制 HTTPS scheme、禁止混合内容/明文，发布配置关闭 WebView 调试。
+  - 顶部/左右/底部安全区适配（刘海屏、横屏、手势条），触控目标加大（按钮 42px、图标 40px），去除点击高亮与双击缩放延迟，底部导航当前项胶囊高亮，底部抽屉顶部把手。
+  - Android 硬件返回键 / 浏览器返回键优先关闭弹窗（history 状态管理），不直接退出应用也不污染返回栈。
+  - 页面增加 `format-detection` 与 `color-scheme` 元信息；支持 `prefers-reduced-motion`。
 
 ## 五、验证
 
-- `npm test`：45 项全部通过（含 `mihomo -t` 综合校验 5 项、统一界面结构校验：单一渲染入口、无重复模式、页面无重复 id、`app.js` 全部 `$()` 引用存在、主题 / 安全区样式、6 种语言关键翻译，以及桌面端窗口 / 菜单 / 安全配置校验）。
+- `npm test`：46 项全部通过（含 `mihomo -t` 综合校验 5 项、统一界面结构校验：单一渲染入口、无重复模式、页面无重复 id、`app.js` 全部 `$()` 引用存在、主题 / 安全区样式、6 种语言关键翻译，，桌面端窗口 / 菜单 / 安全配置校验，以及移动端 PWA 清单 / Capacitor 安全项 / 安全区与触控样式 / 返回键逻辑校验）。
 - Electron 冒烟：桌面 1480px 与移动 390px 视口全流程（导入 9 节点、模板切换、生成配置、节点添加/编辑/排序、规则新增实时同步、分组创建、内网域名与主题切换、YAML 视图、模板广场、移动底部导航与底部抽屉、刷新持久化），控制台 0 报错。
 - 产物：Windows 安装版 / 便携版（x64、arm64）、macOS DMG（x64、arm64）、Android APK（各 ABI + 通用 + debug）通过 `v1.1.0` 标签工作流构建并挂载到 GitHub Release。
 

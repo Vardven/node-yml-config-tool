@@ -697,3 +697,63 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
 .native-desktop .preview-pane { scrollbar-gutter: stable; }
 .native-desktop ::selection { background: var(--primary-soft-2); }
 .modal ::selection, input::selection, textarea::selection { background: var(--primary-soft-2); }
+
+/* ==========================================================================
+   移动端专项（Capacitor Android / 移动浏览器 / 独立 PWA）
+   ========================================================================== */
+@media (max-width: 1120px) {
+  /* 刘海/挖孔屏与横屏安全区 */
+  .topbar {
+    height: calc(var(--topbar-h) + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+  }
+  .layout {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    padding-bottom: calc(var(--bottom-nav-h) + 22px + env(safe-area-inset-bottom));
+  }
+  .bottom-nav {
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+  /* 触控优化：去除点击高亮与双击缩放延迟，按钮不参与文字选择 */
+  button, .chip, .ghead, .source-head, .bn-item, .seg button, label.check-field { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button, .chip, .bn-item { -webkit-user-select: none; user-select: none; }
+  input, select, textarea { touch-action: manipulation; }
+  body { overscroll-behavior-y: contain; }
+
+  /* 移动端触控尺寸 */
+  .icon-btn { width: 40px; height: 40px; }
+  .icon-btn.xs { width: 34px; height: 34px; }
+  .btn { min-height: 42px; }
+  .btn.sm { min-height: 36px; }
+  .seg button { min-height: 34px; }
+  .chip { padding: 6px 12px; }
+  .ghead { padding: 11px 12px; }
+  .pnode-row { padding: 9px 4px; }
+
+  /* 底部导航当前项高亮胶囊 */
+  .bn-item { border-radius: 12px; }
+  .bn-item.active { background: var(--primary-soft); color: var(--primary); }
+  .bn-item.active svg { transform: translateY(-1px); }
+  .bn-item:active { background: var(--surface-3); }
+
+  /* 底部抽屉顶部把手 */
+  .modal { position: relative; padding-top: 22px; }
+  .modal::before {
+    content: ""; position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    width: 38px; height: 4px; border-radius: 999px; background: var(--border-strong); opacity: .8;
+  }
+}
+
+@media (max-width: 720px) {
+  .layout { padding-top: 10px; }
+  .topbar { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+}
+
+/* 系统设置减少动态效果时关闭过渡动画 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
