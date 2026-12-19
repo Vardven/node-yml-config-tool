@@ -77,6 +77,9 @@ function doStub(env, id) {
 
 async function handleCreateShort(request, env) {
   if (!env || !env.SUB_DO) return json({ error: 'short link storage unavailable' }, 503);
+  // 页面同源 POST 才允许写入，拒绝其它网站跨站滥用存储
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== new URL(request.url).origin) return json({ error: 'forbidden' }, 403);
   let payload = '';
   try { payload = (await request.text()).trim(); } catch (e) { return json({ error: 'invalid body' }, 400); }
   if (!payload) return json({ error: 'empty payload' }, 400);
