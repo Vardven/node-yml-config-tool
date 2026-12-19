@@ -8,6 +8,7 @@
 
 修复 1.0.0 发布说明中列出的剩余审计问题：
 
+- **高级模式改版（左侧预览 + 右侧细分设置）**：移除原顶部标签页，改为与快捷模式一致的双栏布局——左侧实时预览（核心统计、分组卡片可展开/拖动排序、节点列表可拖动排序、可视化/YAML 切换、下载配置/生成订阅链接），右侧手风琴折叠面板：节点导入（与快捷模式共用 `quickSources` 数据：订阅链接/粘贴节点源卡片，支持自定义名称、节点数徽章、上下移、折叠、删除与拖动排序；内嵌手动添加节点与订阅管理）、节点管理（搜索/分组/协议筛选、批量选择、协议徽章、顺序号与 ↑↓ 排序、复制链接/编辑/删除）、自定义分组、分流规则、基础和 DNS 配置、导出与备份；同一时间只展开一个主面板，底部固定「生成配置」「模板广场」；规则与 DNS/TUN 等设置改动实时刷新左侧预览与 YAML；7 种界面语言补充文案，旧元素 ID 保留以复用全部事件与测试；回归测试新增 15.1。
 - **规则 `MATCH` 之后的死规则**：`defaultRules()` 移除原末尾永不生效的 `NETWORK,UDP,REJECT`（默认规则 40 → 39 条，最后一条为 `MATCH`）；旧数据加载时自动清理带 `builtin` 标记的该条死规则，用户自加规则不受影响；新增自定义规则自动插入第一个 `MATCH` 之前；若手动移到 `MATCH` 之后，页面显示警告，导出 YAML 时自动截断到 `MATCH` 为止（`Core.countRulesAfterMatch` / `Core.rulesForExport`）；7 种界面语言补充警告文案。
 - **订阅强制 `skip-cert-verify`**：`proxy-providers` 的 `override` 不再写入 `skip-cert-verify: true`（仅保留 `udp: true`），订阅节点默认校验证书；节点级 `skipCertVerify` 仍按需导出。
 - **桌面端更新包 SHA-256 校验**：新增 `electron/update-verify.js`，`download-update` / `update-downloaded` 强制接收并校验 Release 附件的 `asset.digest`（`sha256:<hex>`）；下载先写 `.part`，校验通过才重命名并启动安装程序；已存在的同名文件复用前重新计算哈希；`digest` 缺失/非法/不匹配一律拒绝启动并回退到 Releases 下载页；`preload.js`、`www/js/app.js` 同步传递 `asset.digest`，`update.log` 记录校验结果。
@@ -19,7 +20,7 @@
 - **快捷模式订阅源自定义名称**：订阅链接卡片新增「订阅名称」输入框（留空按域名自动命名），应用后写入订阅名并同步为预览里的订阅分组名与 `proxy-providers` 键；改名/新建走 `Core.validateSubscriptionName`，重名、内置保留名、YAML 特殊字符会标红「名称无效」并保留上一个有效名称；修改链接时按域名自动命名的名称自动跟随新域名，自定义名称保持不变；旧数据自动沿用已关联订阅的当前名称。补充 6 种语言词条与回归测试 14.4。
 - **便携版打包修复**：`scripts/patch-nsis.js` 给模板补丁同时写入 `!include "${BUILD_RESOURCES_DIR}\installer-details.nsh"`，`build/installer-details.nsh` 增加 include guard 并处理 portable 构建中 `customInit` 未展开导致的变量使用告警，修复 `electron-builder --win` 同时构建 NSIS 安装版与 portable 版时便携版因缺少 `YmlCopyExtractedTree` / NSIS `-WX` 6001 告警而失败的问题。
 - **Cloudflare 网页版部署修复**：`wrangler.jsonc` 的 Worker `name` 由 `clash-yml-config-tool` 统一为 `node-yml-config-tool`（与仓库/项目名一致，避免 Workers Builds 因名称不匹配构建失败）；`package.json` 新增 `wrangler` devDependency 与 `deploy` 脚本；README 修正「Deploy to Cloudflare」按钮链接为 `?url=https://github.com/Vardven/node-yml-config-tool`，并补充连接 GitHub 部署时各字段的填写说明。
-- 回归测试新增 10.1–10.4、11.1、12.1–12.3、13.1、14.1–14.4（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验、NSIS 逐文件明细、分流预览与分组/节点拖动排序、Cloudflare 部署配置、快捷模式三档模板与规则裁剪、订阅 Worker 编解码、订阅自定义名称与重名/保留名校验），新增综合.4（精简版/标准版通过 `mihomo -t`），并重写 6.3 经典 DNS 断言，共 **43 项**全部通过；本地构建安装包并做了静默安装/覆盖升级/卸载实机验证。
+- 回归测试新增 10.1–10.4、11.1、12.1–12.3、13.1、14.1–14.4（更新哈希校验、digest 传递链路、MATCH 死规则、订阅证书校验、NSIS 逐文件明细、分流预览与分组/节点拖动排序、Cloudflare 部署配置、快捷模式三档模板与规则裁剪、订阅 Worker 编解码、订阅自定义名称与重名/保留名校验、高级模式左预览右手风琴布局），新增综合.4（精简版/标准版通过 `mihomo -t`），并重写 6.3 经典 DNS 断言，共 **44 项**全部通过；本地构建安装包并做了静默安装/覆盖升级/卸载实机验证。
 
 ## [1.0.0] — 2026-12-17
 

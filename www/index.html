@@ -69,281 +69,373 @@
   </div>
 </div>
 
-<header>
-  <div class="header-row">
-    <h1>Clash YML 配置工具</h1>
-    <div class="header-actions">
-      <button id="mode-quick-from-adv" class="mode-jump" type="button"><span aria-hidden="true">⚡</span> 快捷模式</button>
-      <button id="settings-btn" type="button" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6.4" stroke-width="4.6" stroke-dasharray="3.35 2.39"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
+<!-- 高级模式：左侧实时预览 + 右侧手风琴细分设置 -->
+<div id="adv-app" class="adv-app" hidden>
+  <header class="adv-top">
+    <div class="adv-brand">
+      <span class="quick-logo" aria-hidden="true">⚙</span>
+      <span class="quick-title">配置生成器</span>
     </div>
+    <div class="mode-switch" role="tablist">
+      <button type="button" id="adv-mode-quick"><span aria-hidden="true">⚡</span> 快捷模式</button>
+      <button type="button" id="adv-mode-adv" class="active"><span aria-hidden="true">⚙</span> 高级模式</button>
+    </div>
+    <button type="button" id="adv-settings-btn" class="quick-icon-btn" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6.4" stroke-width="4.6" stroke-dasharray="3.35 2.39"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
+  </header>
+  <div class="adv-layout">
+    <!-- 左侧：实时预览（分组 / 节点 / YAML） -->
+    <section class="adv-preview quick-preview">
+      <div class="quick-preview-head">
+        <h2>预览</h2>
+        <div class="seg-switch" role="tablist">
+          <button type="button" id="adv-view-visual" class="active">可视化</button>
+          <button type="button" id="adv-view-yaml">YAML</button>
+        </div>
+      </div>
+      <div id="adv-preview-visual">
+        <div class="quick-core">
+          <div class="quick-core-title">核心</div>
+          <div class="quick-stats" id="adv-stats"></div>
+        </div>
+        <div id="adv-groups" class="quick-groups"></div>
+        <div class="quick-nodes-card">
+          <div class="quick-nodes-head"><strong>节点列表</strong><span id="adv-node-count" class="hint"></span></div>
+          <div id="adv-node-list"></div>
+        </div>
+      </div>
+      <div id="adv-preview-yaml" hidden>
+        <pre id="adv-yaml" class="yaml quick-yaml"></pre>
+      </div>
+      <div class="quick-actions">
+        <button type="button" id="adv-download-btn" class="primary">下载配置</button>
+        <button type="button" id="adv-sublink-btn">生成订阅链接</button>
+      </div>
+      <p id="adv-action-msg" class="msg"></p>
+    </section>
+
+    <!-- 右侧：细分设置（手风琴折叠面板） -->
+    <section class="adv-builder">
+      <div class="adv-panels">
+        <!-- 节点导入 -->
+        <details class="adv-panel" id="adv-panel-import" open>
+          <summary>
+            <span class="adv-panel-icon" aria-hidden="true">📥</span>
+            <span class="adv-panel-title">节点导入</span>
+            <span class="adv-badge" id="adv-count-sources"></span>
+          </summary>
+          <div class="adv-panel-body">
+            <div id="adv-sources" class="adv-sources"></div>
+            <div class="quick-add-row">
+              <button type="button" id="adv-add-url"><span aria-hidden="true">＋</span> 添加订阅链接</button>
+              <button type="button" id="adv-add-paste"><span aria-hidden="true">＋</span> 粘贴节点</button>
+            </div>
+            <p id="adv-warn" class="quick-warn" hidden></p>
+            <div id="adv-status" class="quick-status"></div>
+            <details class="adv-sub" id="adv-sub-manual">
+              <summary><span class="adv-sub-title">添加节点</span><span class="adv-badge">手动 / 链接解析</span></summary>
+              <div class="adv-sub-body">
+                <section id="tab-add" class="adv-section">
+                  <label>粘贴分享链接（vless / vmess / trojan / hysteria2 / tuic / anytls / ss）</label>
+                  <textarea id="link-input" rows="3" placeholder="例如 vless://00000000-0000-4000-8000-000000000001@203.0.113.10:443?...#JP-Example"></textarea>
+                  <div class="row"><button id="parse-btn">解析链接</button></div>
+
+                  <div class="grid">
+                    <label>分组名
+                      <select id="f-group-select"></select>
+                      <input id="f-group-new" placeholder="输入新分组名" style="display:none;margin-top:6px">
+                    </label>
+                    <label>地点名（国家/地区）<input id="f-location" placeholder="如 日本、美国、德国"></label>
+                    <label>服务器地址<input id="f-server" placeholder="域名或 IP"></label>
+                    <label>端口<input id="f-port" type="number" min="1" max="65535"></label>
+                    <label>协议
+                      <select id="f-type">
+                        <option>vless</option><option>vmess</option><option>trojan</option>
+                        <option>hysteria2</option><option>tuic</option><option>anytls</option><option>ss</option>
+                      </select>
+                    </label>
+                    <label>名称后缀（第 5 段，可选）<input id="f-suffix" placeholder="同地址同端口重名时填，如 ws"></label>
+                    <label>UUID<input id="f-uuid"></label>
+                    <label>密码<input id="f-password"></label>
+                    <label>SS 加密方式<input id="f-method" placeholder="如 aes-128-gcm"></label>
+                    <label>传输网络
+                      <select id="f-network">
+                        <option value="tcp">tcp</option><option value="ws">ws</option>
+                        <option value="grpc">grpc</option><option value="h2">h2</option><option value="xhttp">xhttp</option>
+                      </select>
+                    </label>
+                    <label>SNI / servername<input id="f-servername"></label>
+                    <label>flow<input id="f-flow" placeholder="如 xtls-rprx-vision"></label>
+                    <label>指纹 fp<input id="f-fp" placeholder="如 chrome"></label>
+                    <label>Reality 公钥<input id="f-pbk"></label>
+                    <label>Reality short-id<input id="f-sid"></label>
+                    <label>ALPN（逗号分隔）<input id="f-alpn" placeholder="如 h3"></label>
+                    <label>传输 Host<input id="f-thost"></label>
+                    <label>传输 Path<input id="f-tpath"></label>
+                    <label>传输 Mode<input id="f-tmode" placeholder="如 stream-one"></label>
+                  </div>
+                  <div class="row">
+                    <label class="check"><input type="checkbox" id="f-tls"> 启用 TLS</label>
+                    <label class="check"><input type="checkbox" id="f-skip"> 跳过证书校验</label>
+                  </div>
+                  <div class="row">
+                    <button id="save-node-btn" class="primary">保存节点</button>
+                    <button id="clear-form-btn">清空表单</button>
+                  </div>
+                  <p id="parse-msg" class="msg"></p>
+                  <p class="hint">节点名按「分组名|地点名|地址|端口」自动生成，同名会被拦住。粘贴链接时会先按备注、再按域名后缀猜国家并预填地点；CDN 前置地址和纯 IP 无法确定国家时不会硬猜，需要你手动填。</p>
+                </section>
+              </div>
+            </details>
+            <details class="adv-sub" id="adv-sub-subs">
+              <summary><span class="adv-sub-title">订阅管理</span><span class="adv-badge">订阅列表与内容导入</span></summary>
+              <div class="adv-sub-body">
+                <section id="tab-subs" class="adv-section">
+                  <h3>单个添加</h3>
+                  <div class="grid">
+                    <label>订阅名（可选）<input id="sub-name" placeholder="不填则按域名自动起名"></label>
+                    <label>订阅链接<input id="sub-url" placeholder="https://example.com/sub?token=..."></label>
+                  </div>
+                  <div class="row"><button id="add-sub-btn" class="primary">添加订阅</button></div>
+                  <h3>导入订阅内容</h3>
+                  <label>把订阅返回的 base64 内容粘贴到这里，会自动解码并解析成单个节点导入；也可以粘贴订阅链接，点「解析订阅」拉取订阅里的节点来挑选</label>
+                  <textarea id="sub-content" rows="6" placeholder="粘贴订阅内容…"></textarea>
+                  <div class="row">
+                    <select id="sub-content-group"></select>
+                    <input id="sub-content-group-new" placeholder="新分组名" hidden>
+                    <button id="import-content-btn" class="primary">导入为节点</button>
+                    <button id="parse-sub-btn">解析订阅</button>
+                  </div>
+                  <div id="sub-candidates"></div>
+                  <p id="sub-msg" class="msg"></p>
+                  <div id="sub-empty" class="empty">还没有任何订阅。添加你自己的订阅链接后，导出配置时会自动生成 proxy-providers 段。</div>
+                  <div id="sub-list"></div>
+                </section>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <!-- 节点管理 -->
+        <details class="adv-panel" id="adv-panel-nodes">
+          <summary>
+            <span class="adv-panel-icon" aria-hidden="true">📋</span>
+            <span class="adv-panel-title">节点管理</span>
+            <span class="adv-badge" id="adv-count-nodes"></span>
+          </summary>
+          <div class="adv-panel-body">
+            <section id="tab-nodes" class="adv-section">
+              <div class="row">
+                <input type="search" id="node-search" placeholder="搜索节点名 / 地址">
+                <select id="node-group-filter"><option value="">全部分组</option></select>
+                <select id="node-type-filter">
+                  <option value="">全部协议</option>
+                  <option>vless</option><option>vmess</option><option>trojan</option>
+                  <option>hysteria2</option><option>tuic</option><option>anytls</option><option>ss</option>
+                </select>
+              </div>
+              <div class="row" id="batch-row">
+                <button id="batch-all-btn">全选</button>
+                <button id="batch-none-btn">全不选</button>
+                <button id="batch-del-btn" class="danger" hidden>删除选中</button>
+                <span id="batch-info" class="hint"></span>
+              </div>
+              <p id="node-count" class="hint"></p>
+              <div id="node-empty" class="empty">还没有任何节点。去「添加节点」粘贴一条分享链接，或手动填写参数添加你的第一个节点。</div>
+              <div id="node-list"></div>
+            </section>
+          </div>
+        </details>
+
+        <!-- 自定义分组 -->
+        <details class="adv-panel" id="adv-panel-groups">
+          <summary>
+            <span class="adv-panel-icon" aria-hidden="true">🗂️</span>
+            <span class="adv-panel-title">自定义分组</span>
+            <span class="adv-badge" id="adv-count-groups"></span>
+          </summary>
+          <div class="adv-panel-body">
+            <section id="tab-groups" class="adv-section">
+              <div class="row">
+                <input id="new-group-name" placeholder="新分组名（不能包含 |）">
+                <button id="add-group-btn" class="primary">新建分组</button>
+              </div>
+              <p id="group-msg" class="msg"></p>
+              <h3>策略组</h3>
+              <p class="hint">分组方式来自 Bettbox 托管模式内置脚本：地区组（香港、日本、美国、新加坡、台湾、德国、英国、韩国、澳大利亚、瑞士、荷兰）与其他节点按节点名自动匹配成员，只读。</p>
+              <div id="policy-list"></div>
+              <h3>自定义分组</h3>
+              <div id="group-empty" class="empty">还没有自定义分组。用上方输入框新建一个吧。</div>
+              <div id="group-list"></div>
+            </section>
+          </div>
+        </details>
+
+        <!-- 分流规则 -->
+        <details class="adv-panel" id="adv-panel-rules">
+          <summary>
+            <span class="adv-panel-icon" aria-hidden="true">🧭</span>
+            <span class="adv-panel-title">分流规则</span>
+            <span class="adv-badge" id="adv-count-rules"></span>
+          </summary>
+          <div class="adv-panel-body">
+            <section id="tab-rules" class="adv-section">
+              <p class="hint">带「默认」标记的规则完全锁定：不能改目标、不能移动顺序、不能删除；自己添加的规则可以删除，也可以用 ↑ ↓ 自由移动到任意规则之间。规则按从上到下顺序匹配，MATCH 是兜底规则，建议放在最后。默认规则与分组方案来自 Bettbox 托管模式内置脚本，规则集来自 appshubcc/bett-rules。</p>
+              <div id="rule-list"></div>
+              <p id="rule-warn" class="msg err" style="display:none"></p>
+              <h3>添加规则</h3>
+              <div class="row">
+                <select id="rule-type">
+                  <option value="RULE-SET">RULE-SET（规则集）</option>
+                  <option value="DOMAIN-SUFFIX">DOMAIN-SUFFIX（域名后缀）</option>
+                  <option value="DOMAIN-KEYWORD">DOMAIN-KEYWORD（域名关键词）</option>
+                  <option value="DOMAIN">DOMAIN（完整域名）</option>
+                  <option value="IP-CIDR">IP-CIDR（IP 网段）</option>
+                  <option value="GEOIP">GEOIP（国家代码）</option>
+                  <option value="MATCH">MATCH（兜底）</option>
+                </select>
+              </div>
+              <div class="row" id="rule-provider-row">
+                <select id="rule-provider"></select>
+              </div>
+              <div class="row" id="rule-payload-row" style="display:none">
+                <input id="rule-payload" placeholder="如 example.com / 1.2.3.0/24 / CN">
+              </div>
+              <div class="row">
+                <input id="rule-name" placeholder="规则名称（可选）">
+              </div>
+              <div class="row">
+                <select id="rule-target"></select>
+                <label><input type="checkbox" id="rule-noresolve"> no-resolve（不解析域名）</label>
+              </div>
+              <div class="row">
+                <button id="add-rule-btn" class="primary">添加规则</button>
+                <button id="reset-rules-btn">恢复默认规则</button>
+              </div>
+              <p id="rule-msg" class="msg"></p>
+            </section>
+          </div>
+        </details>
+
+        <!-- 基础和 DNS 配置 -->
+        <details class="adv-panel" id="adv-panel-settings">
+          <summary>
+            <span class="adv-panel-icon" aria-hidden="true">🌐</span>
+            <span class="adv-panel-title">基础和 DNS 配置</span>
+            <span class="adv-badge">DNS / TUN</span>
+          </summary>
+          <div class="adv-panel-body">
+            <section id="tab-about" class="adv-section">
+              <div class="card">
+                <h3>语言设置</h3>
+                <label>界面语言
+                  <select id="lang-select"></select>
+                </label>
+              </div>
+              <div class="card">
+                <h3>DNS 设置</h3>
+                <label>DNS 方案
+                  <select id="dns-scheme">
+                    <option value="bettbox">Bettbox 方案（按服务分家解析）</option>
+                    <option value="classic">经典方案（国内主解析 + 国外兜底）</option>
+                  </select>
+                </label>
+                <p class="hint">Bettbox 方案按服务分家解析：国内域名直连解析，国外服务域名走各自的代理组解析；经典方案先问国内 DNS，答回的 IP 不是中国 IP 时改用国外 DNS 重查。</p>
+                <label class="check"><input type="checkbox" id="hosts-optimize"> 启用 hosts 优化（修复 Google Play 下载、钉死 DoH 服务器地址）</label>
+                <label>内网域名（每行一个，走系统 DNS 解析并跳过 fake-ip）
+                  <textarea id="intranet-domains" rows="3" placeholder="hb.com&#10;+.corp.example.com"></textarea>
+                </label>
+                <p class="hint">填写公司/家庭内网使用的域名（如 hb.com 会按 +.hb.com 处理，覆盖其子域名），这些域名将用系统 DNS 解析且不使用 fake-ip；留空则不添加。</p>
+                <p id="intranet-msg" class="msg"></p>
+              </div>
+              <div class="card">
+                <h3>TUN 设置</h3>
+                <label class="check"><input type="checkbox" id="tun-enable"> 启用 TUN（虚拟网卡接管全局流量，需要管理员权限/服务模式）</label>
+                <label class="check"><input type="checkbox" id="tun-auto-route"> 自动路由（auto-route，自动接管系统默认路由）</label>
+                <label class="check"><input type="checkbox" id="tun-strict-route"> 严格路由（strict-route，防止流量绕过 TUN 造成泄漏）</label>
+                <label class="check"><input type="checkbox" id="tun-bypass-lan"> 排除局域网网段（route-exclude-address，局域网/内网地址直连不经过 TUN）</label>
+                <p class="hint">关闭 TUN 后仅系统代理生效；严格路由与局域网排除仅在自动路由开启时生效。局域网排除会写入 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、169.254.0.0/16、100.64.0.0/10、224.0.0.0/4、240.0.0.0/4 及 IPv6 回环/私有/链路本地/组播段，避免严格路由下访问局域网设备、mDNS/SSDP 发现或内网 DNS 异常。生成的配置会按这里的开关写入 tun 段。</p>
+              </div>
+              <div class="card">
+                <h3>地区组设置</h3>
+                <label>地区组类型
+                  <select id="region-group-type">
+                    <option value="select">手动选择（select）</option>
+                    <option value="url-test">自动测速（url-test）</option>
+                    <option value="fallback">故障转移（fallback）</option>
+                  </select>
+                </label>
+                <p class="hint">作用于 11 个地区组与「其他节点」：手动选择为选哪个用哪个、节点失效不会自动切换；自动测速定时测速、自动用最快的活节点；故障转移按顺序用第一个活节点，失效后自动顺延。</p>
+              </div>
+              <div class="card">
+                <h3>检查更新</h3>
+                <p>当前版本：<span id="app-version">v1.0.0</span></p>
+                <div class="row">
+                  <button id="check-update-btn">检查更新</button>
+                </div>
+                <label class="check"><input type="checkbox" id="check-prerelease"> 检查更新时包含预发布版（测试版）</label>
+                <p id="update-check-msg" class="msg"></p>
+              </div>
+              <div class="card">
+                <h3>关于</h3>
+                <p><strong>Clash YML 配置工具</strong></p>
+                <p>作者：<strong>Vardven</strong></p>
+                <p>本工具不含任何预置节点、订阅或分组，你的数据只保存在你自己的设备上。</p>
+                <p>分组与规则来源：本工具的代理分组方式与分流规则来自 <a href="https://github.com/appshubcc/Bettbox" target="_blank" rel="noopener">Bettbox</a> 托管模式内置脚本，规则集来自 <a href="https://github.com/appshubcc/bett-rules" target="_blank" rel="noopener">appshubcc/bett-rules</a>，脚本源流为 AIsouler/MyClash，特此致谢。</p>
+                <p>源代码：<a href="https://github.com/Vardven/node-yml-config-tool" target="_blank" rel="noopener">github.com/Vardven/node-yml-config-tool</a></p>
+                <p>开源许可：<strong>CC BY-NC-SA 4.0</strong>（署名-非商业性使用-相同方式共享）</p>
+                <ul>
+                  <li>非商业性使用：不得将本软件用于商业目的</li>
+                  <li>署名：使用或修改本软件，须注明原作者 Vardven 及源代码地址</li>
+                  <li>相同方式共享：修改后的版本须以相同协议公开发布</li>
+                </ul>
+                <div class="row">
+                  <a class="btn-link" href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans" target="_blank" rel="noopener">查看许可说明</a>
+                  <a class="btn-link" href="https://github.com/Vardven/node-yml-config-tool/blob/main/LICENSE" target="_blank" rel="noopener">查看许可全文</a>
+                </div>
+                <p>反馈：<a href="https://github.com/Vardven/node-yml-config-tool/issues" target="_blank" rel="noopener">在 GitHub 上提交问题或建议</a></p>
+                <div class="row">
+                  <a class="btn-link primary" href="https://github.com/Vardven" target="_blank" rel="noopener">访问作者 GitHub 主页</a>
+                </div>
+              </div>
+            </section>
+          </div>
+        </details>
+
+        <!-- 导出与备份 -->
+        <details class="adv-panel" id="adv-panel-export">
+          <summary>
+            <span class="adv-panel-icon" aria-hidden="true">📤</span>
+            <span class="adv-panel-title">导出与备份</span>
+            <span class="adv-badge" id="adv-export-badge">YAML</span>
+          </summary>
+          <div class="adv-panel-body">
+            <section id="tab-export" class="adv-section">
+              <div class="row">
+                <button id="download-yaml-btn" class="primary">下载完整 YAML</button>
+                <button id="copy-yaml-btn">复制 YAML</button>
+                <button id="export-json-btn">导出数据备份 (JSON)</button>
+                <label class="file-btn">导入数据备份<input type="file" id="import-json-input" accept=".json,application/json" hidden></label>
+              </div>
+              <div class="row">
+                <button id="copy-links-btn">复制全部节点链接</button>
+                <button id="download-links-btn">下载节点链接</button>
+              </div>
+              <p id="export-msg" class="msg"></p>
+              <textarea id="yaml-out" rows="24" readonly></textarea>
+            </section>
+          </div>
+        </details>
+      </div>
+
+      <div class="adv-bottom-bar">
+        <button type="button" id="adv-generate-btn" class="primary"><span aria-hidden="true">⚡</span> 生成配置</button>
+        <button type="button" id="adv-template-btn"><span aria-hidden="true">⬆</span> 模板广场</button>
+      </div>
+      <p id="adv-msg" class="msg"></p>
+    </section>
   </div>
-  <p class="sub">把 v2rayN 的单个节点和 Clash 订阅融合到一份配置里：单个节点与订阅统一管理、自由分组，导出完整 Clash / mihomo YAML；任意节点也能复制成分享链接，粘回 v2rayN 单独使用。本工具不含任何预置节点、订阅或分组，数据只保存在你自己的设备上。</p>
-</header>
-
-<nav class="tabs">
-  <button class="tab-btn active" data-tab="nodes">节点</button>
-  <button class="tab-btn" data-tab="add">添加节点</button>
-  <button class="tab-btn" data-tab="groups">分组</button>
-  <button class="tab-btn" data-tab="preview">分流预览</button>
-  <button class="tab-btn" data-tab="subs">订阅</button>
-  <button class="tab-btn" data-tab="rules">分流规则</button>
-  <button class="tab-btn" data-tab="export">导出配置</button>
-</nav>
-
-<main>
-  <!-- 节点列表 -->
-  <section id="tab-nodes" class="tab-page active">
-    <div class="row">
-      <input type="search" id="node-search" placeholder="搜索节点名 / 地址">
-      <select id="node-group-filter"><option value="">全部分组</option></select>
-      <select id="node-type-filter">
-        <option value="">全部协议</option>
-        <option>vless</option><option>vmess</option><option>trojan</option>
-        <option>hysteria2</option><option>tuic</option><option>anytls</option><option>ss</option>
-      </select>
-    </div>
-    <div class="row" id="batch-row">
-      <button id="batch-all-btn">全选</button>
-      <button id="batch-none-btn">全不选</button>
-      <button id="batch-del-btn" class="danger" hidden>删除选中</button>
-      <span id="batch-info" class="hint"></span>
-    </div>
-    <p id="node-count" class="hint"></p>
-    <div id="node-empty" class="empty">还没有任何节点。去「添加节点」粘贴一条分享链接，或手动填写参数添加你的第一个节点。</div>
-    <div id="node-list"></div>
-  </section>
-
-  <!-- 添加节点 -->
-  <section id="tab-add" class="tab-page">
-    <label>粘贴分享链接（vless / vmess / trojan / hysteria2 / tuic / anytls / ss）</label>
-    <textarea id="link-input" rows="3" placeholder="例如 vless://00000000-0000-4000-8000-000000000001@203.0.113.10:443?...#JP-Example"></textarea>
-    <div class="row"><button id="parse-btn">解析链接</button></div>
-
-    <div class="grid">
-      <label>分组名
-        <select id="f-group-select"></select>
-        <input id="f-group-new" placeholder="输入新分组名" style="display:none;margin-top:6px">
-      </label>
-      <label>地点名（国家/地区）<input id="f-location" placeholder="如 日本、美国、德国"></label>
-      <label>服务器地址<input id="f-server" placeholder="域名或 IP"></label>
-      <label>端口<input id="f-port" type="number" min="1" max="65535"></label>
-      <label>协议
-        <select id="f-type">
-          <option>vless</option><option>vmess</option><option>trojan</option>
-          <option>hysteria2</option><option>tuic</option><option>anytls</option><option>ss</option>
-        </select>
-      </label>
-      <label>名称后缀（第 5 段，可选）<input id="f-suffix" placeholder="同地址同端口重名时填，如 ws"></label>
-      <label>UUID<input id="f-uuid"></label>
-      <label>密码<input id="f-password"></label>
-      <label>SS 加密方式<input id="f-method" placeholder="如 aes-128-gcm"></label>
-      <label>传输网络
-        <select id="f-network">
-          <option value="tcp">tcp</option><option value="ws">ws</option>
-          <option value="grpc">grpc</option><option value="h2">h2</option><option value="xhttp">xhttp</option>
-        </select>
-      </label>
-      <label>SNI / servername<input id="f-servername"></label>
-      <label>flow<input id="f-flow" placeholder="如 xtls-rprx-vision"></label>
-      <label>指纹 fp<input id="f-fp" placeholder="如 chrome"></label>
-      <label>Reality 公钥<input id="f-pbk"></label>
-      <label>Reality short-id<input id="f-sid"></label>
-      <label>ALPN（逗号分隔）<input id="f-alpn" placeholder="如 h3"></label>
-      <label>传输 Host<input id="f-thost"></label>
-      <label>传输 Path<input id="f-tpath"></label>
-      <label>传输 Mode<input id="f-tmode" placeholder="如 stream-one"></label>
-    </div>
-    <div class="row">
-      <label class="check"><input type="checkbox" id="f-tls"> 启用 TLS</label>
-      <label class="check"><input type="checkbox" id="f-skip"> 跳过证书校验</label>
-    </div>
-    <div class="row">
-      <button id="save-node-btn" class="primary">保存节点</button>
-      <button id="clear-form-btn">清空表单</button>
-    </div>
-    <p id="parse-msg" class="msg"></p>
-    <p class="hint">节点名按「分组名|地点名|地址|端口」自动生成，同名会被拦住。粘贴链接时会先按备注、再按域名后缀猜国家并预填地点；CDN 前置地址和纯 IP 无法确定国家时不会硬猜，需要你手动填。</p>
-  </section>
-
-  <!-- 分组 -->
-  <section id="tab-groups" class="tab-page">
-    <div class="row">
-      <input id="new-group-name" placeholder="新分组名（不能包含 |）">
-      <button id="add-group-btn" class="primary">新建分组</button>
-    </div>
-    <p id="group-msg" class="msg"></p>
-    <h3>策略组</h3>
-    <p class="hint">分组方式来自 Bettbox 托管模式内置脚本：地区组（香港、日本、美国、新加坡、台湾、德国、英国、韩国、澳大利亚、瑞士、荷兰）与其他节点按节点名自动匹配成员，只读。</p>
-    <div id="policy-list"></div>
-    <h3>自定义分组</h3>
-    <div id="group-empty" class="empty">还没有自定义分组。用上方输入框新建一个吧。</div>
-    <div id="group-list"></div>
-  </section>
-
-  <!-- 分流预览 -->
-  <section id="tab-preview" class="tab-page">
-    <p class="hint">实时预览导出配置中的全部分流组（策略组）及其成员/选项。拖动组标题左侧的 ⋮⋮ 手柄可调整分组顺序；拖动节点前的 ⋮⋮ 手柄可调整节点顺序（写入 proxies 顺序，影响所有按节点筛选的分组及 url-test/fallback 顺序）。顺序保存在本机并随 YAML 导出。</p>
-    <p id="preview-msg" class="msg"></p>
-    <div id="preview-empty" class="empty" style="display:none">暂无可预览的分组</div>
-    <div id="preview-list"></div>
-  </section>
-
-  <!-- 订阅 -->
-  <section id="tab-subs" class="tab-page">
-    <h3>单个添加</h3>
-    <div class="grid">
-      <label>订阅名（可选）<input id="sub-name" placeholder="不填则按域名自动起名"></label>
-      <label>订阅链接<input id="sub-url" placeholder="https://example.com/sub?token=..."></label>
-    </div>
-    <div class="row"><button id="add-sub-btn" class="primary">添加订阅</button></div>
-    <h3>导入订阅内容</h3>
-    <label>把订阅返回的 base64 内容粘贴到这里，会自动解码并解析成单个节点导入；也可以粘贴订阅链接，点「解析订阅」拉取订阅里的节点来挑选</label>
-    <textarea id="sub-content" rows="6" placeholder="粘贴订阅内容…"></textarea>
-    <div class="row">
-      <select id="sub-content-group"></select>
-      <input id="sub-content-group-new" placeholder="新分组名" hidden>
-      <button id="import-content-btn" class="primary">导入为节点</button>
-      <button id="parse-sub-btn">解析订阅</button>
-    </div>
-    <div id="sub-candidates"></div>
-    <p id="sub-msg" class="msg"></p>
-    <div id="sub-empty" class="empty">还没有任何订阅。添加你自己的订阅链接后，导出配置时会自动生成 proxy-providers 段。</div>
-    <div id="sub-list"></div>
-  </section>
-
-  <!-- 分流规则 -->
-  <section id="tab-rules" class="tab-page">
-    <p class="hint">带「默认」标记的规则完全锁定：不能改目标、不能移动顺序、不能删除；自己添加的规则可以删除，也可以用 ↑ ↓ 自由移动到任意规则之间。规则按从上到下顺序匹配，MATCH 是兜底规则，建议放在最后。默认规则与分组方案来自 Bettbox 托管模式内置脚本，规则集来自 appshubcc/bett-rules。</p>
-    <div id="rule-list"></div>
-    <p id="rule-warn" class="msg err" style="display:none"></p>
-    <h3>添加规则</h3>
-    <div class="row">
-      <select id="rule-type">
-        <option value="RULE-SET">RULE-SET（规则集）</option>
-        <option value="DOMAIN-SUFFIX">DOMAIN-SUFFIX（域名后缀）</option>
-        <option value="DOMAIN-KEYWORD">DOMAIN-KEYWORD（域名关键词）</option>
-        <option value="DOMAIN">DOMAIN（完整域名）</option>
-        <option value="IP-CIDR">IP-CIDR（IP 网段）</option>
-        <option value="GEOIP">GEOIP（国家代码）</option>
-        <option value="MATCH">MATCH（兜底）</option>
-      </select>
-    </div>
-    <div class="row" id="rule-provider-row">
-      <select id="rule-provider"></select>
-    </div>
-    <div class="row" id="rule-payload-row" style="display:none">
-      <input id="rule-payload" placeholder="如 example.com / 1.2.3.0/24 / CN">
-    </div>
-    <div class="row">
-      <input id="rule-name" placeholder="规则名称（可选）">
-    </div>
-    <div class="row">
-      <select id="rule-target"></select>
-      <label><input type="checkbox" id="rule-noresolve"> no-resolve（不解析域名）</label>
-    </div>
-    <div class="row">
-      <button id="add-rule-btn" class="primary">添加规则</button>
-      <button id="reset-rules-btn">恢复默认规则</button>
-    </div>
-    <p id="rule-msg" class="msg"></p>
-  </section>
-
-  <!-- 导出 -->
-  <section id="tab-export" class="tab-page">
-    <div class="row">
-      <button id="download-yaml-btn" class="primary">下载完整 YAML</button>
-      <button id="copy-yaml-btn">复制 YAML</button>
-      <button id="export-json-btn">导出数据备份 (JSON)</button>
-      <label class="file-btn">导入数据备份<input type="file" id="import-json-input" accept=".json,application/json" hidden></label>
-    </div>
-    <div class="row">
-      <button id="copy-links-btn">复制全部节点链接</button>
-      <button id="download-links-btn">下载节点链接</button>
-    </div>
-    <p id="export-msg" class="msg"></p>
-    <textarea id="yaml-out" rows="24" readonly></textarea>
-  </section>
-
-  <!-- 设置（关于内容放在设置页里） -->
-  <section id="tab-about" class="tab-page">
-    <div class="settings-bar">
-      <button id="settings-back" type="button">← 返回</button>
-      <h2 class="settings-title">设置</h2>
-    </div>
-    <div class="card">
-      <h3>语言设置</h3>
-      <label>界面语言
-        <select id="lang-select"></select>
-      </label>
-    </div>
-    <div class="card">
-      <h3>DNS 设置</h3>
-      <label>DNS 方案
-        <select id="dns-scheme">
-          <option value="bettbox">Bettbox 方案（按服务分家解析）</option>
-          <option value="classic">经典方案（国内主解析 + 国外兜底）</option>
-        </select>
-      </label>
-      <p class="hint">Bettbox 方案按服务分家解析：国内域名直连解析，国外服务域名走各自的代理组解析；经典方案先问国内 DNS，答回的 IP 不是中国 IP 时改用国外 DNS 重查。</p>
-      <label class="check"><input type="checkbox" id="hosts-optimize"> 启用 hosts 优化（修复 Google Play 下载、钉死 DoH 服务器地址）</label>
-      <label>内网域名（每行一个，走系统 DNS 解析并跳过 fake-ip）
-        <textarea id="intranet-domains" rows="3" placeholder="hb.com&#10;+.corp.example.com"></textarea>
-      </label>
-      <p class="hint">填写公司/家庭内网使用的域名（如 hb.com 会按 +.hb.com 处理，覆盖其子域名），这些域名将用系统 DNS 解析且不使用 fake-ip；留空则不添加。</p>
-      <p id="intranet-msg" class="msg"></p>
-    </div>
-    <div class="card">
-      <h3>TUN 设置</h3>
-      <label class="check"><input type="checkbox" id="tun-enable"> 启用 TUN（虚拟网卡接管全局流量，需要管理员权限/服务模式）</label>
-      <label class="check"><input type="checkbox" id="tun-auto-route"> 自动路由（auto-route，自动接管系统默认路由）</label>
-      <label class="check"><input type="checkbox" id="tun-strict-route"> 严格路由（strict-route，防止流量绕过 TUN 造成泄漏）</label>
-      <label class="check"><input type="checkbox" id="tun-bypass-lan"> 排除局域网网段（route-exclude-address，局域网/内网地址直连不经过 TUN）</label>
-      <p class="hint">关闭 TUN 后仅系统代理生效；严格路由与局域网排除仅在自动路由开启时生效。局域网排除会写入 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、169.254.0.0/16、100.64.0.0/10、224.0.0.0/4、240.0.0.0/4 及 IPv6 回环/私有/链路本地/组播段，避免严格路由下访问局域网设备、mDNS/SSDP 发现或内网 DNS 异常。生成的配置会按这里的开关写入 tun 段。</p>
-    </div>
-    <div class="card">
-      <h3>地区组设置</h3>
-      <label>地区组类型
-        <select id="region-group-type">
-          <option value="select">手动选择（select）</option>
-          <option value="url-test">自动测速（url-test）</option>
-          <option value="fallback">故障转移（fallback）</option>
-        </select>
-      </label>
-      <p class="hint">作用于 11 个地区组与「其他节点」：手动选择为选哪个用哪个、节点失效不会自动切换；自动测速定时测速、自动用最快的活节点；故障转移按顺序用第一个活节点，失效后自动顺延。</p>
-    </div>
-    <div class="card">
-      <h3>检查更新</h3>
-      <p>当前版本：<span id="app-version">v1.0.0</span></p>
-      <div class="row">
-        <button id="check-update-btn">检查更新</button>
-      </div>
-      <label class="check"><input type="checkbox" id="check-prerelease"> 检查更新时包含预发布版（测试版）</label>
-      <p id="update-check-msg" class="msg"></p>
-    </div>
-    <div class="card">
-      <h3>关于</h3>
-      <p><strong>Clash YML 配置工具</strong></p>
-      <p>作者：<strong>Vardven</strong></p>
-      <p>本工具不含任何预置节点、订阅或分组，你的数据只保存在你自己的设备上。</p>
-      <p>分组与规则来源：本工具的代理分组方式与分流规则来自 <a href="https://github.com/appshubcc/Bettbox" target="_blank" rel="noopener">Bettbox</a> 托管模式内置脚本，规则集来自 <a href="https://github.com/appshubcc/bett-rules" target="_blank" rel="noopener">appshubcc/bett-rules</a>，脚本源流为 AIsouler/MyClash，特此致谢。</p>
-      <p>源代码：<a href="https://github.com/Vardven/node-yml-config-tool" target="_blank" rel="noopener">github.com/Vardven/node-yml-config-tool</a></p>
-      <p>开源许可：<strong>CC BY-NC-SA 4.0</strong>（署名-非商业性使用-相同方式共享）</p>
-      <ul>
-        <li>非商业性使用：不得将本软件用于商业目的</li>
-        <li>署名：使用或修改本软件，须注明原作者 Vardven 及源代码地址</li>
-        <li>相同方式共享：修改后的版本须以相同协议公开发布</li>
-      </ul>
-      <div class="row">
-        <a class="btn-link" href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans" target="_blank" rel="noopener">查看许可说明</a>
-        <a class="btn-link" href="https://github.com/Vardven/node-yml-config-tool/blob/main/LICENSE" target="_blank" rel="noopener">查看许可全文</a>
-      </div>
-      <p>反馈：<a href="https://github.com/Vardven/node-yml-config-tool/issues" target="_blank" rel="noopener">在 GitHub 上提交问题或建议</a></p>
-      <div class="row">
-        <a class="btn-link primary" href="https://github.com/Vardven" target="_blank" rel="noopener">访问作者 GitHub 主页</a>
-      </div>
-    </div>
-  </section>
-</main>
+  <footer><p class="hint">数据保存在浏览器 localStorage 中，只在这台设备上。换设备请用「导出数据备份」迁移。</p></footer>
+</div>
 
 <div id="quick-template-modal" class="modal-mask" hidden>
   <div class="modal card quick-modal">
@@ -386,7 +478,6 @@
   </div>
 </div>
 
-<footer><p class="hint">数据保存在浏览器 localStorage 中，只在这台设备上。换设备请用「导出数据备份」迁移。</p></footer>
 <button id="back-top" title="回到顶部" hidden>↑</button>
 <script src="js/i18n.js"></script>
 <script src="js/core.js"></script>
