@@ -822,6 +822,44 @@ test('14.4 快捷模式订阅源自定义名称：proxy-providers 键与订阅�
 });
 
 // ---------------------------------------------------------------------------
+// 15) 高级模式布局：左预览 + 右手风琴细分设置
+// ---------------------------------------------------------------------------
+test('15.1 高级模式布局：左预览 + 右手风琴细分设置，旧功能入口与 DOM ID 保留', function () {
+  var root = path.join(__dirname, '..');
+  var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var css = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  var advStart = html.indexOf('id="adv-app"');
+  assert.ok(advStart !== -1, '应包含高级模式容器 #adv-app');
+  var advHtml = html.slice(advStart);
+  var pv = advHtml.indexOf('class="adv-preview');
+  var bd = advHtml.indexOf('class="adv-builder');
+  assert.ok(pv !== -1 && bd !== -1 && pv < bd, '高级模式应左侧预览、右侧细分设置');
+  assert.ok(html.indexOf('class="tabs"') === -1 && html.indexOf('tab-btn') === -1, '旧标签页导航应移除');
+  ['adv-panel-import', 'adv-panel-nodes', 'adv-panel-groups', 'adv-panel-rules', 'adv-panel-settings', 'adv-panel-export'].forEach(function (id) {
+    assert.ok(advHtml.indexOf('id="' + id + '"') !== -1, '缺少手风琴面板 ' + id);
+  });
+  assert.ok(/id="adv-panel-import" open/.test(advHtml), '默认应展开节点导入面板');
+  ['adv-sources', 'adv-groups', 'adv-node-list', 'adv-add-url', 'adv-add-paste', 'adv-generate-btn', 'adv-template-btn',
+    'adv-download-btn', 'adv-sublink-btn', 'adv-mode-quick', 'adv-mode-adv', 'adv-settings-btn',
+    'node-list', 'rule-list', 'group-list', 'yaml-out', 'intranet-domains', 'tun-enable', 'quick-app'
+  ].forEach(function (id) { assert.ok(html.indexOf('id="' + id + '"') !== -1, '缺少元素 #' + id); });
+  assert.ok(appSrc.indexOf('function renderAdvPreview()') !== -1 && appSrc.indexOf('function bindAdv()') !== -1, 'app.js 应含高级模式渲染与绑定');
+  assert.ok(appSrc.indexOf('function openAdvSettings()') !== -1 && appSrc.indexOf("openAdvPanel('adv-panel-import', 'adv-sub-manual')") !== -1, '设置按钮与节点编辑应能定位面板');
+  assert.ok(css.indexOf('.adv-layout') !== -1 && css.indexOf('.adv-node-row') !== -1, '应包含高级模式布局与节点行样式');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    ['节点导入', '节点管理', '自定义分组', '分流规则', '基础和 DNS 配置', '导出与备份'].forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
