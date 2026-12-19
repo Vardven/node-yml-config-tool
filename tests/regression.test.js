@@ -766,6 +766,26 @@ test('14.3 订阅 Worker /api/sub：gzip/明文回传 YAML，非法输入拒绝'
   assert.ok(out.indexOf('WORKER_OK') !== -1, 'Worker 测试输出异常: ' + out);
 });
 
+test('14.4 快捷模式订阅源自定义名称：proxy-providers 键与订阅分组名可自定义，重名/保留名校验', function () {
+  var st = Core.emptyState();
+  var r1 = Core.addSubscription(st, '机场A', 'https://a.example.com/sub');
+  assert.strictEqual(r1.ok, true, r1.error);
+  var r2 = Core.addSubscription(st, '自用 节点', 'https://b.example.com/sub');
+  assert.strictEqual(r2.ok, true, r2.error);
+  var dup = Core.addSubscription(st, '机场A', 'https://c.example.com/sub');
+  assert.strictEqual(dup.ok, false, '重名订阅应拒绝');
+  var reserved = Core.addSubscription(st, 'DIRECT', 'https://d.example.com/sub');
+  assert.strictEqual(reserved.ok, false, '保留名应拒绝');
+  var y = Core.generateFullYaml(st);
+  assert.ok(y.indexOf('"机场A":') !== -1, '自定义名称应作为 proxy-providers 键');
+  assert.ok(y.indexOf('"自用 节点":') !== -1, '含空格的自定义名称应正确引用');
+  var names = Core.previewGroups(st).map(function (g) { return g.name; });
+  assert.ok(names.indexOf('机场A') !== -1 && names.indexOf('自用 节点') !== -1, '预览分组应使用自定义订阅名');
+  var appSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'js', 'app.js'), 'utf8');
+  assert.ok(appSrc.indexOf('data-qfield="name"') !== -1, '快捷模式订阅源应有名称输入框');
+  assert.ok(appSrc.indexOf('validateSubscriptionName(state, desiredName, sub.id)') !== -1, '改名应走订阅名校验');
+});
+
 // ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------

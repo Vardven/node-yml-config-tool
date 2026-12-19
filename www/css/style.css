@@ -138,7 +138,8 @@ body.quick-mode { background: #f4f7fb; }
 .quick-collapse { border: none; background: transparent; color: #94a3b8; cursor: pointer; font-size: 12px; padding: 2px 5px; transform: rotate(0deg); transition: transform .15s; flex: none; }
 .quick-source.collapsed .quick-collapse { transform: rotate(-90deg); }
 .quick-url-input, .quick-paste-input { border: 1px solid #d8e1ee; border-radius: 10px; padding: 9px 10px; font-size: 13px; background: #fbfdff; width: 100%; }
-.quick-url-input:focus, .quick-paste-input:focus { outline: none; border-color: #2563eb; background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.quick-name-input { border: 1px solid #d8e1ee; border-radius: 10px; padding: 7px 10px; font-size: 12.5px; background: #fbfdff; width: 100%; margin-bottom: 6px; color: #0f172a; }
+.quick-url-input:focus, .quick-paste-input:focus, .quick-name-input:focus { outline: none; border-color: #2563eb; background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .quick-paste-input { min-height: 112px; resize: vertical; line-height: 1.55; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .quick-source-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.5; }
 .quick-source-hint.err { color: #dc2626; }
