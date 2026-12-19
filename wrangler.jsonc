@@ -5,6 +5,20 @@
   "assets": {
     "directory": "./www",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
-  }
+    "run_worker_first": ["/api/*", "/s/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SUB_DO",
+        "class_name": "SubStore"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SubStore"]
+    }
+  ]
 }

@@ -1094,12 +1094,25 @@
     applyI18n();
     toast(t('已应用模板：{0}', rec.name), true);
   }
-  // ------------------------------------------------------ 订阅链接（/api/sub 无状态编码）
+  // ------------------------------------------------------ 订阅链接
+  // 优先生成短链接：gzip + AES-GCM 加密后存 Cloudflare Durable Object，链接只有随机 ID 与密钥；
+  // 短链接服务不可用时回退为内嵌完整配置的长链接（/api/sub?c=…）。
   function b64urlFromBytes(bytes) {
-    var bin = '';
-    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    var chunks = [];
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 0x8000, bytes.length))));
+    }
+    return btoa(chunks.join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
+  function gzipBytes(bytes) {
+    if (typeof CompressionStream !== 'function') return Promise.resolve(null);
+    var cs = new CompressionStream('gzip');
+    var writer = cs.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    return new Response(cs.readable).arrayBuffer().then(function (buf) { return new Uint8Array(buf); });
+  }
+  // 内嵌长链接（旧方案 / 回退）：配置压缩后直接编码进 URL
   function buildSubscriptionLink(yaml) {
     return new Promise(function (resolve, reject) {
       if (!/^https?:$/.test(location.protocol) || !location.origin || location.origin === 'null') {
@@ -1107,18 +1120,71 @@
         return;
       }
       var bytes = new TextEncoder().encode(yaml);
-      if (typeof CompressionStream !== 'function') {
-        resolve(location.origin + '/api/sub?c=p' + b64urlFromBytes(bytes));
-        return;
-      }
-      var cs = new CompressionStream('gzip');
-      var writer = cs.writable.getWriter();
-      writer.write(bytes);
-      writer.close();
-      new Response(cs.readable).arrayBuffer().then(function (buf) {
-        resolve(location.origin + '/api/sub?c=g' + b64urlFromBytes(new Uint8Array(buf)));
+      gzipBytes(bytes).then(function (gz) {
+        if (!gz) { resolve(location.origin + '/api/sub?c=p' + b64urlFromBytes(bytes)); return; }
+        resolve(location.origin + '/api/sub?c=g' + b64urlFromBytes(gz));
       }).catch(reject);
     });
+  }
+  // 短链接：POST 加密后的配置换随机 ID，返回 /s/<id>?k=<key>（约 80 字符）
+  function buildShortSubscriptionLink(yaml) {
+    return new Promise(function (resolve, reject) {
+      if (!/^https?:$/.test(location.protocol) || !location.origin || location.origin === 'null') {
+        reject(new Error(t('订阅链接需要部署到网页版（Cloudflare Workers）后使用')));
+        return;
+      }
+      var cryptoObj = window.crypto || (typeof crypto !== 'undefined' ? crypto : null);
+      if (typeof CompressionStream !== 'function' || !cryptoObj || !cryptoObj.subtle || !cryptoObj.getRandomValues) {
+        reject(new Error(t('当前浏览器不支持生成短链接')));
+        return;
+      }
+      var bytes = new TextEncoder().encode(yaml);
+      gzipBytes(bytes).then(function (gz) {
+        var keyBytes = new Uint8Array(32); cryptoObj.getRandomValues(keyBytes);
+        var iv = new Uint8Array(12); cryptoObj.getRandomValues(iv);
+        return cryptoObj.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']).then(function (key) {
+          return cryptoObj.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, gz);
+        }).then(function (ctBuf) {
+          var ct = new Uint8Array(ctBuf);
+          var all = new Uint8Array(12 + ct.length);
+          all.set(iv, 0); all.set(ct, 12);
+          var payload = 'e' + b64urlFromBytes(all);
+          if (payload.length > 110000) {
+            var tooLarge = new Error(t('配置过大，无法生成短链接，请改用「下载配置」'));
+            tooLarge.tooLarge = true;
+            throw tooLarge;
+          }
+          return fetch(location.origin + '/api/sub', {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: payload
+          }).then(function (resp) {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            return resp.json();
+          }).then(function (j) {
+            if (!j || !j.id) throw new Error('bad response');
+            return {
+              url: location.origin + '/s/' + encodeURIComponent(j.id) + '?k=' + b64urlFromBytes(keyBytes),
+              mode: 'short'
+            };
+          });
+        });
+      }).then(resolve).catch(reject);
+    });
+  }
+  function showQuickSubModal(url, mode) {
+    $('quick-sub-url').value = url;
+    var note = $('quick-sub-note');
+    if (note) {
+      note.textContent = mode === 'short'
+        ? t('短链接已生成：配置加密后暂存在 Cloudflare 存储（90 天内有效），密钥放在链接参数中；服务器不保存明文。')
+        : t('内嵌长链接已生成：配置压缩在链接中，服务器不保存数据；当前站点未启用短链接存储。');
+    }
+    var subMsg = $('quick-sub-msg');
+    if (mode !== 'short' && url.length > 8000) msg(subMsg, t('节点较多，订阅链接较长；如客户端无法拉取请改用下载配置'), false);
+    else msg(subMsg, '', true);
+    $('quick-sub-modal').hidden = false;
+    msg($('quick-action-msg'), t('订阅链接已生成'), true);
   }
   function bindQuick() {
     var qa = $('quick-app');
@@ -1356,16 +1422,25 @@
     });
     $('quick-sublink-btn').addEventListener('click', function () {
       var out = $('quick-action-msg');
+      var btn = this;
       if (quickDebounce) { clearTimeout(quickDebounce); quickDebounce = null; applyQuickSources(); if (!loadIssue) save(); refreshQuickAfterApply(false); }
       var y = Core.generateFullYaml(state);
-      buildSubscriptionLink(y).then(function (url) {
-        $('quick-sub-url').value = url;
-        msg($('quick-sub-msg'), url.length > 8000 ? t('节点较多，订阅链接较长；如客户端无法拉取请改用下载配置') : '', url.length <= 8000);
-        $('quick-sub-modal').hidden = false;
-        msg(out, t('订阅链接已生成'), true);
-      }).catch(function (e) {
-        msg(out, t('生成订阅链接失败：{0}', (e && e.message) || e), false);
-      });
+      btn.disabled = true;
+      buildShortSubscriptionLink(y).then(function (res) {
+        showQuickSubModal(res.url, res.mode);
+      }, function (err) {
+        if (err && err.tooLarge) {
+          msg(out, err.message, false);
+          return null;
+        }
+        // 短链接服务不可用（未部署 Worker / 版本不支持 Durable Object / 旧浏览器）：回退内嵌长链接
+        return buildSubscriptionLink(y).then(function (url) {
+          showQuickSubModal(url, 'inline');
+          msg(out, t('短链接服务不可用，已回退为内嵌长链接。'), true);
+        }, function (e2) {
+          msg(out, t('生成订阅链接失败：{0}', (e2 && e2.message) || e2), false);
+        });
+      }).then(function () { btn.disabled = false; }, function () { btn.disabled = false; });
     });
     $('quick-sub-close').addEventListener('click', function () { $('quick-sub-modal').hidden = true; });
     $('quick-sub-close2').addEventListener('click', function () { $('quick-sub-modal').hidden = true; });

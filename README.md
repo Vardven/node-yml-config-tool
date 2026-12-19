@@ -111,9 +111,9 @@
   - **模板**：精简版（基础代理组 + 国内外分流，16 组 / 6 规则集）、标准版（常用代理组 + 常用规则，24 组 / 25 规则集）、完整版（全部分组 + 全部规则，30 组 / 36 规则集）；切换模板只重建默认规则，目标有效的自定义规则保留，指向被裁掉服务组的规则自动丢弃。「模板广场」可查看内置模板，也可把当前分组/规则/设置保存为本机自定义模板后再应用。
   - **左侧预览**：核心统计（节点 / 代理组 / 规则集）、分组卡片（显示类型与默认项，点击展开成员，拖动卡片调整 `proxy-groups` 顺序）、节点列表（拖动调整 `proxies` 顺序）；可切换「YAML」实时查看生成结果。
   - **下载配置**：下载 `clash-config.yaml` 导入 Clash Verge / mihomo。
-  - **生成订阅链接**：把当前 YAML gzip 压缩后编码进 `/api/sub?c=…`，由 `worker/index.mjs` 直接回传 YAML（无状态，服务器不保存任何数据）；链接在支持压缩的浏览器生成，包含节点信息请勿公开分享，节点变更后需重新生成。该功能依赖 Cloudflare Workers 部署（`wrangler.jsonc` 已配置 `main: worker/index.mjs` 且由 Worker 接管 `/api/*`）；若只把 `www/` 静态托管到 Pages/Vercel 等平台，请使用「下载配置」。
+  - **生成订阅链接**：优先调用 `POST /api/sub` 生成**短链接**（`/s/<随机ID>?k=<密钥>`，约 90 字符）：页面将 YAML 先 gzip 再 AES-GCM 加密，密文存入 Cloudflare Durable Object（90 天有效，到期自动清理），密钥只放在链接参数中；`GET /s/<id>?k=…` 在 `worker/index.mjs` 内解密并回传 YAML。短链接服务不可用（旧部署/纯静态托管/浏览器不支持）时自动回退为内嵌长链接 `/api/sub?c=…`（gzip + base64url 整个配置进 URL，服务器不保存数据，节点多时很长）。链接包含节点信息，请勿公开分享；节点变更后需重新生成。短链接依赖 Cloudflare Workers 部署（`wrangler.jsonc` 已配置 `main: worker/index.mjs`、Durable Object `SUB_DO` 绑定与 `new_sqlite_classes` 迁移，部署即自动创建，无需手动建资源）；若只把 `www/` 静态托管到 Pages/Vercel 等平台，请使用「下载配置」。
   - 模板与节点源顺序、节点顺序均保存在本机 `localStorage`；桌面端/安卓原生默认仍为高级模式，可在顶部按钮切换。
-- **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管（页面可用，但 `/api/sub` 订阅链接不可用）；完整功能请在 Cloudflare Workers 部署整个仓库。
+- **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管（页面可用，但 `/api/sub`、`/s/` 服务不可用，订阅链接会回退/失效）；完整功能请在 Cloudflare Workers 部署整个仓库。
 - **本地运行**：
 
   ```bash
@@ -194,7 +194,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、快捷模式模板、订阅 Worker 与订阅自定义名称等 **43 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、快捷模式模板、订阅 Worker 与订阅自定义名称等 **43 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -210,7 +210,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```text
 .
 ├── worker/
-│   └── index.mjs               # Cloudflare Worker：/api/sub 无状态回传订阅 YAML
+│   └── index.mjs               # Cloudflare Worker：/api/sub（长链/短链）、/s/<id> 解密订阅 YAML、SubStore Durable Object
 ├── www/                        # 网页应用本体（无构建步骤，多端共用）
 │   ├── index.html
 │   ├── css/style.css
@@ -240,7 +240,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── .github/workflows/          # Windows / macOS / Android 云端构建发布
 ├── capacitor.config.json
 ├── package.json                # 依赖、脚本、electron-builder 配置
-├── wrangler.jsonc              # Cloudflare Workers 部署配置（静态页面 + /api/sub Worker）
+├── wrangler.jsonc              # Cloudflare Workers 部署配置（静态页面 + Worker + Durable Object 短链存储）
 ├── CHANGELOG.md
 ├── LICENSE
 └── README.md
