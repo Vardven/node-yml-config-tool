@@ -690,3 +690,10 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
   .stat strong { font-size: 16px; }
   .gmeta { display: none; }
 }
+
+/* 桌面端（Electron）原生窗口细节 */
+.native-desktop .topbar { user-select: none; }
+.native-desktop .brand-logo { box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 34%, transparent); }
+.native-desktop .preview-pane { scrollbar-gutter: stable; }
+.native-desktop ::selection { background: var(--primary-soft-2); }
+.modal ::selection, input::selection, textarea::selection { background: var(--primary-soft-2); }

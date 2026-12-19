@@ -198,7 +198,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）等 **44 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）等 **45 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -236,7 +236,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（44 项，含统一界面结构校验）
+│   └── regression.test.js      # 回归测试（45 项，含界面与桌面端校验）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）

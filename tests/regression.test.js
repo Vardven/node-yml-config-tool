@@ -888,6 +888,23 @@ test('15.1 统一界面结构：单套自适应工作台（左预览 + 右工作
 });
 
 // ---------------------------------------------------------------------------
+// 16) 桌面端（Electron）窗口、菜单与安全
+// ---------------------------------------------------------------------------
+test('16.1 桌面端主进程：窗口状态记忆、单实例、快捷键菜单与导航安全', function () {
+  var root = path.join(__dirname, '..');
+  var mainSrc = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  var preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
+  assert.ok(mainSrc.indexOf('requestSingleInstanceLock') !== -1 && mainSrc.indexOf('second-instance') !== -1, '应有单实例锁与二次启动聚焦');
+  assert.ok(mainSrc.indexOf('window-state.json') !== -1 && mainSrc.indexOf('saveWindowState') !== -1 && mainSrc.indexOf('stateIsVisible') !== -1, '应持久化并校验窗口位置大小');
+  assert.ok(mainSrc.indexOf('buildMenu()') !== -1 && mainSrc.indexOf('setMenuBarVisibility(false)') !== -1, '应有快捷键菜单且隐藏原生菜单栏');
+  assert.ok(mainSrc.indexOf('will-navigate') !== -1 && mainSrc.indexOf('setWindowOpenHandler') !== -1, '外链导航应交给系统浏览器');
+  assert.ok(mainSrc.indexOf('before-input-event') !== -1 && mainSrc.indexOf('app.isPackaged') !== -1, '打包后应禁用调试快捷键');
+  assert.ok(mainSrc.indexOf('contextIsolation: true') !== -1 && mainSrc.indexOf('nodeIntegration: false') !== -1, '窗口应保持隔离配置');
+  assert.ok(mainSrc.indexOf('normalizeDigest') !== -1 && mainSrc.indexOf('verifyFileDigest') !== -1, '更新哈希校验逻辑应保留');
+  assert.ok(preload.indexOf('nativeUpdate') !== -1 && preload.indexOf('nativePlatform') !== -1 && preload.indexOf('nativeFetch') !== -1, 'preload 原生能力应保留');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
