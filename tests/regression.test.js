@@ -817,43 +817,71 @@ test('14.4 快捷模式订阅源自定义名称：proxy-providers 键与订阅�
   var names = Core.previewGroups(st).map(function (g) { return g.name; });
   assert.ok(names.indexOf('机场A') !== -1 && names.indexOf('自用 节点') !== -1, '预览分组应使用自定义订阅名');
   var appSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'js', 'app.js'), 'utf8');
-  assert.ok(appSrc.indexOf('data-qfield="name"') !== -1, '快捷模式订阅源应有名称输入框');
+  assert.ok(appSrc.indexOf('data-sfield="name"') !== -1, '节点源应有订阅名称输入框');
   assert.ok(appSrc.indexOf('validateSubscriptionName(state, desiredName, sub.id)') !== -1, '改名应走订阅名校验');
 });
 
 // ---------------------------------------------------------------------------
-// 15) 高级模式布局：左预览 + 右手风琴细分设置
+// 15) 统一界面结构：单套自适应工作台（无快捷/高级重复实现）
 // ---------------------------------------------------------------------------
-test('15.1 高级模式布局：左预览 + 右手风琴细分设置，旧功能入口与 DOM ID 保留', function () {
+test('15.1 统一界面结构：单套自适应工作台（左预览 + 右工作区 + 移动底部导航），无重复模式', function () {
   var root = path.join(__dirname, '..');
   var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
   var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
   var css = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
-  var advStart = html.indexOf('id="adv-app"');
-  assert.ok(advStart !== -1, '应包含高级模式容器 #adv-app');
-  var advHtml = html.slice(advStart);
-  var pv = advHtml.indexOf('class="adv-preview');
-  var bd = advHtml.indexOf('class="adv-builder');
-  assert.ok(pv !== -1 && bd !== -1 && pv < bd, '高级模式应左侧预览、右侧细分设置');
-  assert.ok(html.indexOf('class="tabs"') === -1 && html.indexOf('tab-btn') === -1, '旧标签页导航应移除');
-  ['adv-panel-import', 'adv-panel-nodes', 'adv-panel-groups', 'adv-panel-rules', 'adv-panel-settings', 'adv-panel-export'].forEach(function (id) {
-    assert.ok(advHtml.indexOf('id="' + id + '"') !== -1, '缺少手风琴面板 ' + id);
+  // 单一应用壳：旧的 quick-app / adv-app 与双模式切换已移除
+  assert.ok(html.indexOf('id="app"') !== -1, '应有统一应用容器 #app');
+  assert.ok(html.indexOf('id="quick-app"') === -1 && html.indexOf('id="adv-app"') === -1, '旧的快捷/高级两套界面应移除');
+  assert.ok(appSrc.indexOf('renderQuickPreview') === -1 && appSrc.indexOf('renderAdvPreview') === -1, '不应保留重复的预览渲染函数');
+  assert.ok(appSrc.indexOf('renderQuickSources') === -1 && appSrc.indexOf('renderAdvSources') === -1, '不应保留重复的节点源渲染函数');
+  assert.ok(appSrc.indexOf('setUiMode') === -1 && appSrc.indexOf('mode-quick') === -1, '不应保留双模式切换逻辑');
+  assert.ok(appSrc.indexOf('function renderPreview()') !== -1 && appSrc.indexOf('function renderSources()') !== -1 && appSrc.indexOf('function renderAll()') !== -1, '应有唯一的总渲染入口');
+  // DOM 顺序：预览在前，工作区在后
+  var pv = html.indexOf('id="preview-pane"');
+  var wb = html.indexOf('class="workbench"');
+  assert.ok(pv !== -1 && wb !== -1 && pv < wb, 'DOM 顺序应为预览在前、工作区在后');
+  // 工作区四个页面 + 移动底部导航五个入口
+  ['generate', 'nodes', 'routing', 'settings'].forEach(function (name) {
+    assert.ok(html.indexOf('data-tab="' + name + '"') !== -1, '缺少工作区标签 ' + name);
+    assert.ok(html.indexOf('id="pane-' + name + '"') !== -1, '缺少页面 #pane-' + name);
   });
-  assert.ok(/id="adv-panel-import" open/.test(advHtml), '默认应展开节点导入面板');
-  ['adv-sources', 'adv-groups', 'adv-node-list', 'adv-add-url', 'adv-add-paste', 'adv-generate-btn', 'adv-template-btn',
-    'adv-download-btn', 'adv-sublink-btn', 'adv-mode-quick', 'adv-mode-adv', 'adv-settings-btn',
-    'node-list', 'rule-list', 'group-list', 'yaml-out', 'intranet-domains', 'tun-enable', 'quick-app'
-  ].forEach(function (id) { assert.ok(html.indexOf('id="' + id + '"') !== -1, '缺少元素 #' + id); });
-  assert.ok(appSrc.indexOf('function renderAdvPreview()') !== -1 && appSrc.indexOf('function bindAdv()') !== -1, 'app.js 应含高级模式渲染与绑定');
-  assert.ok(appSrc.indexOf('function openAdvSettings()') !== -1 && appSrc.indexOf("openAdvPanel('adv-panel-import', 'adv-sub-manual')") !== -1, '设置按钮与节点编辑应能定位面板');
-  assert.ok(css.indexOf('.adv-layout') !== -1 && css.indexOf('.adv-node-row') !== -1, '应包含高级模式布局与节点行样式');
+  ['preview', 'generate', 'nodes', 'routing', 'settings'].forEach(function (name) {
+    assert.ok(html.indexOf('data-nav="' + name + '"') !== -1, '缺少底部导航 ' + name);
+  });
+  // 页面不得有重复 id；app.js 引用的元素 id 必须全部真实存在
+  var ids = {};
+  var dup = [];
+  var re = /id="([^"]+)"/g, m;
+  while ((m = re.exec(html))) { if (ids[m[1]]) dup.push(m[1]); ids[m[1]] = true; }
+  assert.deepStrictEqual(dup, [], 'index.html 存在重复 id: ' + dup.join(', '));
+  var missing = [];
+  var re2 = /\$\('([^']+)'\)/g;
+  var dynamicIds = { toast: true, 'cand-count': true }; // toast 动态创建；cand-count 在候选列表中动态生成
+  while ((m = re2.exec(appSrc))) { if (!dynamicIds[m[1]] && !ids[m[1]]) missing.push(m[1]); }
+  assert.deepStrictEqual(missing, [], 'app.js 引用了不存在的元素 id: ' + missing.join(', '));
+  // 核心功能入口全部保留
+  ['sources', 'templates', 'generate-btn', 'template-gallery-btn', 'open-add-node', 'node-search', 'node-group-filter', 'node-type-filter',
+    'node-list', 'batch-all-btn', 'batch-none-btn', 'batch-del-btn', 'group-list', 'policy-list', 'rule-list', 'rule-warn',
+    'dns-scheme', 'hosts-optimize', 'tun-enable', 'tun-auto-route', 'tun-strict-route', 'tun-bypass-lan', 'region-group-type', 'lang-select',
+    'intranet-domains', 'export-json-btn', 'import-json-input', 'copy-links-btn', 'download-links-btn',
+    'download-yaml-btn', 'copy-yaml-btn', 'sublink-btn', 'node-modal', 'quick-template-modal', 'quick-sub-modal', 'update-modal',
+    'yaml-preview', 'stats', 'preview-groups', 'preview-node-list', 'group-chips', 'bottom-nav',
+    'rule-type', 'rule-provider', 'rule-target', 'rule-noresolve', 'add-rule-btn', 'reset-rules-btn', 'new-group-name', 'add-group-btn',
+    'nm-tab-manual', 'nm-tab-import', 'nm-pane-manual', 'nm-pane-import', 'f-group-select', 'f-type', 'sub-content', 'sub-candidates'
+  ].forEach(function (id) { assert.ok(ids[id], '缺少功能元素 #' + id); });
+  // 设计系统与响应式适配
+  assert.ok(css.indexOf('data-theme="dark"') !== -1 && css.indexOf('--primary:') !== -1, '应包含明暗主题变量');
+  assert.ok(css.indexOf('.bottom-nav') !== -1 && css.indexOf('.preview-pane') !== -1 && css.indexOf('.wb-tabs') !== -1, '应包含桌面/移动布局样式');
+  assert.ok(/viewport-fit=cover/.test(html), '移动端应适配安全区 viewport-fit=cover');
+  assert.ok(/env\(safe-area-inset-bottom\)/.test(css), '移动底部导航应适配安全区');
+  // 7 种语言关键新词条齐全
   var vm = require('vm');
   var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
   ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
     ctx.window.i18nSetLang(lang);
-    ['节点导入', '节点管理', '自定义分组', '分流规则', '基础和 DNS 配置', '导出与备份'].forEach(function (k) {
+    ['配置预览', '导入源', '配置模板', '数据与备份', '编辑节点', '还没有任何节点', '规则类型', '目标策略组'].forEach(function (k) {
       assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k);
     });
   });
