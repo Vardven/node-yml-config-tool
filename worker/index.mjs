@@ -1,11 +1,18 @@
 // Cloudflare Worker 入口：
 // - 静态页面（www/）由 Cloudflare Assets 直接提供；
-// - /api/sub 无状态生成 Clash / mihomo 订阅内容：配置压缩后编码在链接参数里，
-//   服务端不保存任何用户数据，也不需要 KV / R2 等额外资源。
-// 链接格式：/api/sub?c=<g|p><base64url>（g = gzip 压缩，p = 未压缩）
+// - GET /api/sub?c=<g|p><base64url> 内嵌长链接（兼容旧链接，无状态，g=gzip，p=明文）；
+// - POST /api/sub 保存加密后的配置（AES-GCM + gzip，客户端加密），返回短 ID；
+// - GET /s/<id>?k=<key> 用 Durable Object 中的密文 + 链接里的密钥还原 YAML（90 天有效）。
+// 服务器只保存密文；密钥只在请求 URL 中传递、不落盘。
+
+const MAX_STORED_CHARS = 110000;
+const RECORD_MAX_CHARS = 125000;
+const TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const ID_RE = /^[A-Za-z0-9_-]{16,32}$/;
 
 function b64urlToBytes(s) {
   const norm = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(norm)) throw new Error('bad base64url');
   const pad = norm.length % 4 ? '='.repeat(4 - (norm.length % 4)) : '';
   const bin = atob(norm + pad);
   const out = new Uint8Array(bin.length);
@@ -13,36 +20,151 @@ function b64urlToBytes(s) {
   return out;
 }
 
+function b64urlEncode(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function gunzipBytes(bytes) {
+  const ds = new DecompressionStream('gzip');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return await new Response(stream).text();
+}
+
 async function decodePayload(payload) {
   if (!payload || payload.length < 2) throw new Error('missing payload');
   const mode = payload.charAt(0);
   const bytes = b64urlToBytes(payload.slice(1));
-  if (mode === 'g') {
-    const ds = new DecompressionStream('gzip');
-    const stream = new Blob([bytes]).stream().pipeThrough(ds);
-    return await new Response(stream).text();
-  }
+  if (mode === 'g') return await gunzipBytes(bytes);
   if (mode === 'p') return new TextDecoder().decode(bytes);
   throw new Error('unknown payload mode');
 }
 
-export default {
+async function decryptToYaml(payload, keyText) {
+  if (!payload || payload.charAt(0) !== 'e') throw new Error('unsupported payload');
+  const raw = b64urlToBytes(payload.slice(1));
+  if (raw.length < 12 + 16 + 1) throw new Error('payload too short');
+  const keyBytes = b64urlToBytes(keyText || '');
+  if (keyBytes.length !== 32) throw new Error('bad key');
+  const iv = raw.slice(0, 12);
+  const ct = raw.slice(12);
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  return await gunzipBytes(new Uint8Array(plain));
+}
+
+function json(data, status) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+  });
+}
+
+function yamlHeaders() {
+  return {
+    'Content-Type': 'text/yaml; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="clash.yaml"',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff'
+  };
+}
+
+function doStub(env, id) {
+  return env.SUB_DO.get(env.SUB_DO.idFromName('sub:' + id));
+}
+
+async function handleCreateShort(request, env) {
+  if (!env || !env.SUB_DO) return json({ error: 'short link storage unavailable' }, 503);
+  let payload = '';
+  try { payload = (await request.text()).trim(); } catch (e) { return json({ error: 'invalid body' }, 400); }
+  if (!payload) return json({ error: 'empty payload' }, 400);
+  if (payload.length > MAX_STORED_CHARS) return json({ error: 'payload too large' }, 413);
+  if (!/^e[A-Za-z0-9_-]+$/.test(payload)) return json({ error: 'invalid payload' }, 400);
+  try {
+    const raw = b64urlToBytes(payload.slice(1));
+    if (raw.length < 12 + 16 + 1) return json({ error: 'invalid payload' }, 400);
+  } catch (e) { return json({ error: 'invalid payload' }, 400); }
+  const id = b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  const rec = JSON.stringify({ p: payload, t: Date.now() });
+  try {
+    const r = await doStub(env, id).fetch(new Request('https://do/record', { method: 'PUT', body: rec }));
+    if (!r.ok) return json({ error: 'storage failed' }, 502);
+  } catch (e) { return json({ error: 'storage failed' }, 502); }
+  return json({ id }, 201);
+}
+
+async function handleShort(request, env, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+  }
+  const id = url.pathname.slice(3);
+  if (!ID_RE.test(id)) return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  if (!env || !env.SUB_DO) return new Response('Short link storage unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  let rec = null;
+  try {
+    const r = await doStub(env, id).fetch(new Request('https://do/record'));
+    if (!r.ok) return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    rec = JSON.parse(await r.text());
+  } catch (e) { return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } }); }
+  if (!rec || typeof rec.p !== 'string' || typeof rec.t !== 'number') {
+    return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (Date.now() - rec.t > TTL_MS) {
+    try { await doStub(env, id).fetch(new Request('https://do/record', { method: 'DELETE' })); } catch (e) { /* 忽略清理失败 */ }
+    return new Response('Expired', { status: 410, headers: { 'Cache-Control': 'no-store' } });
+  }
+  try {
+    const yaml = await decryptToYaml(rec.p, url.searchParams.get('k'));
+    return new Response(request.method === 'HEAD' ? null : yaml, { status: 200, headers: yamlHeaders() });
+  } catch (e) {
+    return new Response('Invalid link', { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+}
+
+export class SubStore {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
   async fetch(request) {
+    const method = request.method;
+    if (method === 'PUT') {
+      const body = await request.text();
+      if (body.length > RECORD_MAX_CHARS) return new Response('too large', { status: 413 });
+      await this.state.storage.put('record', body);
+      // 到期由 Durable Object 闹钟清理，未访问的过期密文也不会长期留存
+      try { await this.state.storage.setAlarm(Date.now() + TTL_MS); } catch (e) { /* 忽略闹钟失败 */ }
+      return new Response('ok', { status: 200 });
+    }
+    if (method === 'GET') {
+      const rec = await this.state.storage.get('record');
+      if (!rec) return new Response('', { status: 404 });
+      return new Response(rec, { status: 200 });
+    }
+    if (method === 'DELETE') {
+      await this.state.storage.deleteAll();
+      return new Response('ok', { status: 200 });
+    }
+    return new Response('', { status: 405 });
+  }
+  async alarm() {
+    await this.state.storage.deleteAll();
+  }
+}
+
+export default {
+  async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/sub') {
+      if (request.method === 'POST') return await handleCreateShort(request, env);
       if (request.method !== 'GET' && request.method !== 'HEAD') {
-        return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+        return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });
       }
       try {
         const text = await decodePayload(url.searchParams.get('c') || '');
-        const headers = {
-          'Content-Type': 'text/yaml; charset=utf-8',
-          'Content-Disposition': 'attachment; filename="clash.yaml"',
-          'Cache-Control': 'no-store',
-          'Access-Control-Allow-Origin': '*',
-          'X-Content-Type-Options': 'nosniff'
-        };
-        return new Response(request.method === 'HEAD' ? null : text, { status: 200, headers });
+        return new Response(request.method === 'HEAD' ? null : text, { status: 200, headers: yamlHeaders() });
       } catch (e) {
         return new Response('Invalid subscription payload', {
           status: 400,
@@ -50,6 +172,7 @@ export default {
         });
       }
     }
+    if (url.pathname.indexOf('/s/') === 0) return await handleShort(request, env, url);
     return new Response('Not Found', { status: 404 });
   }
 };

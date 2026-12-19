@@ -676,6 +676,9 @@ test('13.1 Cloudflare 部署配置：wrangler 名称与项目名一致、依赖�
   assert.strictEqual(w.main, 'worker/index.mjs', '应声明 /api/sub Worker 入口');
   assert.ok(fs.existsSync(path.join(root, w.main)), 'Worker 入口文件应存在');
   assert.ok(Array.isArray(w.assets.run_worker_first) && w.assets.run_worker_first.indexOf('/api/*') !== -1, 'Worker 应接管 /api/* 路由');
+  assert.ok(w.assets.run_worker_first.indexOf('/s/*') !== -1, 'Worker 应接管短链接 /s/* 路由');
+  assert.ok(w.durable_objects && Array.isArray(w.durable_objects.bindings) && w.durable_objects.bindings.some(function (b) { return b.name === 'SUB_DO' && b.class_name === 'SubStore'; }), '应声明 SUB_DO Durable Object 绑定');
+  assert.ok(Array.isArray(w.migrations) && w.migrations.some(function (m) { return m.tag === 'v1' && Array.isArray(m.new_sqlite_classes) && m.new_sqlite_classes.indexOf('SubStore') !== -1; }), '应声明 SubStore 的 SQLite Durable Object 迁移');
   assert.ok(w.compatibility_date, 'wrangler 配置应有 compatibility_date');
   assert.ok(pkg.devDependencies && pkg.devDependencies.wrangler, '应声明 wrangler 依赖以固定构建版本');
   assert.strictEqual(pkg.scripts && pkg.scripts.deploy, 'wrangler deploy');
@@ -742,13 +745,15 @@ test('14.2 applyTemplate：保留目标有效的自定义规则、丢弃失效�
   assert.strictEqual(st.rules.length, 8);
 });
 
-test('14.3 订阅 Worker /api/sub：gzip/明文回传 YAML，非法输入拒绝', function () {
+test('14.3 订阅 Worker：内嵌长链与短链（DO 加密存储）编解码、非法输入拒绝', function () {
   var root = path.join(__dirname, '..');
   var workerUrl = require('url').pathToFileURL(path.join(root, 'worker', 'index.mjs')).href;
   var script = [
-    'import worker from ' + JSON.stringify(workerUrl) + ';',
+    'import worker, { SubStore } from ' + JSON.stringify(workerUrl) + ';',
     'function b64url(bytes){let bin="";for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);return btoa(bin).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");}',
     'async function gz(text){const cs=new CompressionStream("gzip");const w=cs.writable.getWriter();w.write(new TextEncoder().encode(text));w.close();return new Uint8Array(await new Response(cs.readable).arrayBuffer());}',
+    'class MemStorage{constructor(){this.m=new Map();}async put(k,v){this.m.set(k,v);}async get(k){return this.m.get(k);}async deleteAll(){this.m.clear();}}',
+    'function makeEnv(){const map=new Map();return {_map:map,SUB_DO:{idFromName:(n)=>n,get:(id)=>{if(!map.has(id)){const st=new MemStorage();const inst=new SubStore({storage:st},{});map.set(id,inst);inst._storage=st;}const inst=map.get(id);return {fetch:(req)=>inst.fetch(req)};}}}};',
     'const yaml="proxies:\\n  - {name: test, type: trojan}\\n";',
     'const g="g"+b64url(await gz(yaml));',
     'const r1=await worker.fetch(new Request("https://x.test/api/sub?c="+g));',
@@ -758,8 +763,36 @@ test('14.3 订阅 Worker /api/sub：gzip/明文回传 YAML，非法输入拒绝'
     'const r2=await worker.fetch(new Request("https://x.test/api/sub?c="+p));',
     'if(r2.status!==200||(await r2.text())!==yaml) throw new Error("plain roundtrip failed");',
     'if((await worker.fetch(new Request("https://x.test/api/sub?c=bad"))).status!==400) throw new Error("bad payload should 400");',
-    'if((await worker.fetch(new Request("https://x.test/api/sub",{method:"POST"}))).status!==405) throw new Error("POST should 405");',
     'if((await worker.fetch(new Request("https://x.test/api/sub?c="+g,{method:"HEAD"}))).status!==200) throw new Error("HEAD should 200");',
+    'if((await worker.fetch(new Request("https://x.test/api/sub",{method:"POST",body:"eabc"}))).status!==503) throw new Error("POST without DO should 503");',
+    'const env=makeEnv();',
+    'const keyBytes=crypto.getRandomValues(new Uint8Array(32));',
+    'const iv=crypto.getRandomValues(new Uint8Array(12));',
+    'const ck=await crypto.subtle.importKey("raw",keyBytes,{name:"AES-GCM"},false,["encrypt"]);',
+    'const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},ck,await gz(yaml)));',
+    'const all=new Uint8Array(12+ct.length);all.set(iv,0);all.set(ct,12);',
+    'const payload="e"+b64url(all);',
+    'const pr=await worker.fetch(new Request("https://x.test/api/sub",{method:"POST",body:payload}),env);',
+    'if(pr.status!==201) throw new Error("short create failed "+pr.status);',
+    'const pj=await pr.json(); if(!/^[A-Za-z0-9_-]{16,32}$/.test(pj.id||"")) throw new Error("bad id");',
+    'const kn=b64url(keyBytes);',
+    'const sr=await worker.fetch(new Request("https://x.test/s/"+pj.id+"?k="+kn),env);',
+    'if(sr.status!==200||(await sr.text())!==yaml) throw new Error("short roundtrip failed");',
+    'if(!/text\\/yaml/.test(sr.headers.get("content-type")||"")) throw new Error("short bad content-type");',
+    'const hr=await worker.fetch(new Request("https://x.test/s/"+pj.id+"?k="+kn,{method:"HEAD"}),env);',
+    'if(hr.status!==200||(await hr.text())!=="") throw new Error("short HEAD failed");',
+    'const wr=await worker.fetch(new Request("https://x.test/s/"+pj.id+"?k="+b64url(new Uint8Array(32))),env);',
+    'if(wr.status!==400) throw new Error("wrong key should 400");',
+    'if((await worker.fetch(new Request("https://x.test/s/"+pj.id),env)).status!==400) throw new Error("missing key should 400");',
+    'if((await worker.fetch(new Request("https://x.test/s/AAAAAAAAAAAAAAAAAAAAAA"),env)).status!==404) throw new Error("unknown id should 404");',
+    'if((await worker.fetch(new Request("https://x.test/api/sub",{method:"POST",body:"gnot-encrypted"}),env)).status!==400) throw new Error("bad POST payload should 400");',
+    'const big=await worker.fetch(new Request("https://x.test/api/sub",{method:"POST",body:"e"+"A".repeat(110001)}),env);',
+    'if(big.status!==413) throw new Error("oversized POST should 413");',
+    'const recId="sub:"+pj.id;',
+    'const rec=JSON.parse(await env._map.get(recId)._storage.get("record"));',
+    'if(rec.p!==payload) throw new Error("stored payload should be ciphertext only");',
+    'rec.t=Date.now()-91*24*60*60*1000; await env._map.get(recId)._storage.put("record",JSON.stringify(rec));',
+    'if((await worker.fetch(new Request("https://x.test/s/"+pj.id+"?k="+kn),env)).status!==410) throw new Error("expired should 410");',
     'console.log("WORKER_OK");'
   ].join('\n');
   var out = cp.execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
