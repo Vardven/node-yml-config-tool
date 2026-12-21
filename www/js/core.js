@@ -1558,6 +1558,14 @@
   // ------------------------------------------------------------ 订阅内容解码
   // 支持：base64 内容（标准 / URL 安全 / 无填充 / 双层编码，解码后可以是链接
   // 列表或 Clash YAML）、一行一条的链接列表、Clash 配置 YAML。
+  // 整段输入是否只是一条 http(s) 订阅链接（允许复制时折行产生的空白）。
+  // 用于导入弹窗区分「订阅链接」与「订阅内容 / 节点链接」：前者只检测有效性与节点数。
+  function extractSubUrl(text) {
+    var compact = String(text || '').replace(/\s+/g, '');
+    if (!compact) return null;
+    return /^https?:\/\/\S+$/i.test(compact) ? compact : null;
+  }
+
   function decodeSubContent(text) {
     var body = String(text || '').trim();
     if (!body) return { links: [] };
@@ -1784,6 +1792,7 @@
     generateFullYaml: generateFullYaml,
     buildShareLink: buildShareLink,
     decodeSubContent: decodeSubContent,
+    extractSubUrl: extractSubUrl,
     parseClashProxies: parseClashProxies,
     ALL_GROUP: ALL_GROUP,
     POLICY_GROUPS: POLICY_GROUPS,

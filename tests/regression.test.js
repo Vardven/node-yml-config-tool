@@ -931,6 +931,52 @@ test('17.1 移动端适配：PWA 清单、Capacitor 安全配置、安全区/触
 });
 
 // ---------------------------------------------------------------------------
+// 18) 我的模板（本机保存）与订阅链接检测 / 导入
+// ---------------------------------------------------------------------------
+test('18.1 我的模板：只保留本机自定义模板（不再重复内置模板），保存并恢复自定义分组', function () {
+  var root = path.join(__dirname, '..');
+  var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  assert.ok(html.indexOf('id="template-gallery-btn" class="btn lg">我的模板</button>') !== -1, '底部按钮应为「我的模板」');
+  assert.ok(html.indexOf('<h3 id="tpl-modal-title">我的模板</h3>') !== -1, '弹窗标题应为「我的模板」');
+  assert.ok(html.indexOf('quick-template-builtins') === -1, '弹窗内不应再重复列出内置模板');
+  assert.ok(html.indexOf('模板广场') === -1, '界面不应残留「模板广场」');
+  assert.ok(appSrc.indexOf('quick-template-builtins') === -1 && appSrc.indexOf('data-tpl-apply') === -1, 'app.js 不应再渲染/绑定内置模板弹窗列表');
+  assert.ok(appSrc.indexOf('groups: (state.groups || []).slice()') !== -1, '保存模板应包含自定义分组');
+  assert.ok(appSrc.indexOf('applyCustomTemplate') !== -1 && appSrc.indexOf('rec.groups.forEach') !== -1, '应用模板应恢复保存的自定义分组');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    ['我的模板', '保存当前配置为模板', '已保存的模板'].forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k);
+    });
+  });
+});
+test('18.2 订阅链接只检测有效性与节点数，导入复用检测结果', function () {
+  assert.strictEqual(Core.extractSubUrl('https://example.com/sub?token=abc'), 'https://example.com/sub?token=abc');
+  assert.strictEqual(Core.extractSubUrl('  https://example.com/sub?token=abc\n'), 'https://example.com/sub?token=abc');
+  assert.strictEqual(Core.extractSubUrl('https://example.com/sub\n?token=abc'), 'https://example.com/sub?token=abc');
+  assert.strictEqual(Core.extractSubUrl('vless://u@1.2.3.4:443?type=tcp#x'), null);
+  assert.strictEqual(Core.extractSubUrl('proxies:\n  - {name: a, type: ss}'), null);
+  assert.strictEqual(Core.extractSubUrl(''), null);
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  assert.ok(appSrc.indexOf('function renderSubDetected') !== -1 && appSrc.indexOf('sub-import-all-btn') !== -1, '订阅有效时应显示摘要（有效 + 节点数 + 导入全部）');
+  assert.ok(appSrc.indexOf('订阅无效：拉取失败') !== -1 && appSrc.indexOf('订阅无效：未解析到节点') !== -1, '应给出明确的无效原因');
+  // 输入为订阅链接时，点击「导入为节点」走检测/缓存分支，不再把 URL 文本当内容解析报「没有解析出节点」
+  var idx = appSrc.indexOf("$('import-content-btn').addEventListener");
+  var block = appSrc.slice(idx, idx + 2200);
+  assert.ok(block.indexOf('Core.extractSubUrl(text)') !== -1 && block.indexOf('subPending.mode') !== -1, '导入按钮应支持订阅链接检测结果');
+  // 解析订阅（URL）不铺开候选节点列表，只渲染摘要；并用序号丢弃过期响应
+  var pidx = appSrc.indexOf("$('parse-sub-btn').addEventListener");
+  var pblock = appSrc.slice(pidx, pidx + 2600);
+  assert.ok(pblock.indexOf('renderSubDetected') !== -1 && pblock.indexOf('subDetectSeq') !== -1, '解析订阅应对 URL 只展示摘要并防止过期响应覆盖');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

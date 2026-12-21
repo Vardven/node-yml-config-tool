@@ -25,6 +25,8 @@
   var dragInfo = null;
   var sourceDebounce = null;
   var subCandidates = [];
+  var subPending = null;   // 最近一次解析/检测的订阅结果（URL 检测只展示摘要，不铺开候选行）
+  var subDetectSeq = 0;
   var toastTimer = null;
   var refreshScheduled = false;
 
@@ -704,21 +706,14 @@
     if (tpl) msg($('generate-msg'), t('已应用模板：{0}', t(tpl.name)), true);
   }
   function renderTemplateModal() {
-    var builtinBox = $('quick-template-builtins');
-    if (builtinBox) {
-      builtinBox.innerHTML = Core.TEMPLATES.map(function (tpl) {
-        var st = Core.templateStats(state, tpl.id);
-        return '<div class="tpl-row"><span class="tpl-main"><strong>' + esc(t(tpl.name)) + '</strong><small class="tpl-desc">' +
-          esc(t(tpl.desc)) + ' · ' + esc(t('{0} 组 · {1} 规则集', st.groups, st.ruleSets)) + '</small></span>' +
-          '<button type="button" class="btn primary sm" data-tpl-apply="' + tpl.id + '">' + esc(t('应用')) + '</button></div>';
-      }).join('');
-    }
     var list = readCustomTemplates();
     var box = $('quick-template-list');
     if (box) {
       box.innerHTML = list.length ? list.map(function (rec) {
+        var counts = t('{0} 条规则', Array.isArray(rec.rules) ? rec.rules.length : 0);
+        if (Array.isArray(rec.groups) && rec.groups.length) counts += ' · ' + t('{0} 个分组', rec.groups.length);
         return '<div class="tpl-row"><span class="tpl-main"><strong>' + esc(rec.name) + '</strong><small class="tpl-desc">' +
-          esc(new Date(rec.createdAt || Date.now()).toLocaleString()) + '</small></span>' +
+          esc(counts + ' · ' + new Date(rec.createdAt || Date.now()).toLocaleString()) + '</small></span>' +
           '<button type="button" class="btn sm" data-tpl-custom-apply="' + esc(rec.id) + '">' + esc(t('应用')) + '</button>' +
           '<button type="button" class="btn sm danger" data-tpl-custom-del="' + esc(rec.id) + '">' + esc(t('删除')) + '</button></div>';
       }).join('') : '<p class="hint">' + esc(t('还没有保存的模板')) + '</p>';
@@ -728,6 +723,7 @@
     renderTemplateModal();
     msg($('quick-template-msg'), '', true);
     openModal('quick-template-modal');
+    setTimeout(function () { var inp = $('quick-template-name'); if (inp && inp.focus) inp.focus(); }, 30);
   }
   function applyCustomTemplate(rec) {
     var tpl = Core.normalizeTemplate(rec.settings && rec.settings.template);
@@ -737,6 +733,14 @@
       state.settings[k] = JSON.parse(JSON.stringify(rec.settings[k]));
     });
     state.settings.template = tpl;
+    // 自定义分组：补齐模板里保存过、当前不存在的分组（重名/保留名跳过）
+    if (Array.isArray(rec.groups)) {
+      rec.groups.forEach(function (g) {
+        if (typeof g !== 'string' || !g || g === Core.ALL_GROUP) return;
+        if (state.groups.indexOf(g) !== -1) return;
+        if (Core.validateGroupName(g).ok) state.groups.push(g);
+      });
+    }
     var targets = {};
     Core.ruleTargets(state).forEach(function (n) { targets[n] = true; });
     ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'GLOBAL'].forEach(function (n) { targets[n] = true; });
@@ -943,6 +947,13 @@
     $('save-node-btn').textContent = node ? t('保存修改') : t('保存节点');
     var pm = $('parse-msg');
     if (pm) { pm.textContent = ''; pm.className = 'msg'; }
+    // 清空上一次的订阅解析/检测结果，避免残留候选或摘要
+    subCandidates = [];
+    subPending = null;
+    subDetectSeq++;
+    if ($('sub-content')) $('sub-content').value = '';
+    if ($('sub-candidates')) $('sub-candidates').innerHTML = '';
+    if ($('sub-msg')) { $('sub-msg').textContent = ''; $('sub-msg').className = 'msg'; }
     setNodeModalTab('manual');
     renderGroupSelect();
     fillForm(node || { details: {} });
@@ -1000,6 +1011,7 @@
     if (suffixCount) m += t('，{0} 个同名节点已自动添加协议后缀', suffixCount);
     if (skipped.length) m += t('，跳过 {0} 条（{1}）', skipped.length, skipped[0]);
     msg(out, m, added > 0);
+    if (added > 0) closeModal('node-modal');
   }
   function onParse() {
     var text = $('link-input').value.trim();
@@ -1781,25 +1793,18 @@
     });
     $('template-gallery-btn').addEventListener('click', openTemplateModal);
 
-    // 模板广场弹窗
-    $('quick-template-builtins').addEventListener('click', function (e) {
-      var btn = e.target.closest('[data-tpl-apply]');
-      if (!btn) return;
-      var id = btn.getAttribute('data-tpl-apply');
-      var res = Core.applyTemplate(state, id);
-      if (!res.ok) { msg($('quick-template-msg'), res.error, false); return; }
-      if (!loadIssue) save();
-      closeModal('quick-template-modal');
-      renderAll();
-      var tpl = Core.TEMPLATES.filter(function (x) { return x.id === id; })[0];
-      if (tpl) msg($('generate-msg'), t('已应用模板：{0}', t(tpl.name)), true);
-    });
+    // 我的模板弹窗
     $('quick-template-save').addEventListener('click', function () {
       var name = String($('quick-template-name').value || '').trim();
       if (!name) { msg($('quick-template-msg'), t('请填写模板名称'), false); return; }
       var arr = readCustomTemplates();
       if (arr.some(function (x) { return x.name === name; })) { msg($('quick-template-msg'), t('模板「{0}」已经存在', name), false); return; }
-      arr.push({ id: Core.uid(), name: name, createdAt: Date.now(), settings: snapshotSettings(), rules: JSON.parse(JSON.stringify(state.rules || [])) });
+      arr.push({
+        id: Core.uid(), name: name, createdAt: Date.now(),
+        settings: snapshotSettings(),
+        groups: (state.groups || []).slice(),
+        rules: JSON.parse(JSON.stringify(state.rules || []))
+      });
       writeCustomTemplates(arr);
       $('quick-template-name').value = '';
       renderTemplateModal();
@@ -1916,14 +1921,72 @@
       }
       return { cands: cands, errs: errs };
     }
+    function subTypeBreakdown(cands) {
+      var counts = {}, order = [];
+      cands.forEach(function (c) {
+        var k = c.type || 'unknown';
+        if (!counts[k]) { counts[k] = 0; order.push(k); }
+        counts[k]++;
+      });
+      return order.map(function (k) { return k + ' × ' + counts[k]; }).join(' · ');
+    }
+    function renderSubDetected(info) {
+      var box = $('sub-candidates');
+      if (!box) return;
+      if (!info) { box.innerHTML = ''; return; }
+      box.innerHTML = '<div class="sub-detected">' +
+        '<div class="sub-detected-head"><span class="badge ok">' + esc(t('订阅有效')) + '</span><strong>' + esc(t('共 {0} 个节点', info.cands.length)) + '</strong></div>' +
+        '<p class="hint">' + esc(t('协议') + '：' + subTypeBreakdown(info.cands)) + '</p>' +
+        '<button type="button" id="sub-import-all-btn" class="btn primary sm">' + esc(t('导入全部节点')) + '</button>' +
+        '</div>';
+    }
+    function resetSubResults() {
+      subCandidates = [];
+      subPending = null;
+      var box = $('sub-candidates');
+      if (box) box.innerHTML = '';
+    }
+    function remapCandidates(cands, pending, target) {
+      return cands.map(function (c) {
+        var g = c.groupName;
+        if (pending && pending.target && c.groupName === pending.target) g = target;
+        return Object.assign({}, c, { groupName: g });
+      });
+    }
     $('import-content-btn').addEventListener('click', function () {
       var out = $('sub-msg');
       var text = $('sub-content').value;
       if (!text.trim()) { msg(out, t('请先粘贴要导入的内容'), false); return; }
-      var built = buildCandidates(text, importTargetGroup());
-      if (!built.cands.length) { msg(out, t('没有从内容里解析出任何节点'), false); return; }
-      $('sub-content').value = '';
-      importCandidates(built.cands, built.errs, out);
+      var target = importTargetGroup();
+      function doImport(pending, cands, errs) {
+        if (!cands.length) { msg(out, t('没有从内容里解析出任何节点'), false); return; }
+        resetSubResults();
+        $('sub-content').value = '';
+        importCandidates(remapCandidates(cands, pending, target), errs || [], out);
+      }
+      var url = Core.extractSubUrl(text);
+      if (url) {
+        // 订阅链接：已检测过直接导入全部节点；未检测过则先拉取检测，订阅有效才导入
+        if (subPending && subPending.mode === 'url' && subPending.url === url && subPending.raw === text) {
+          doImport(subPending, subPending.cands, subPending.errs);
+          return;
+        }
+        msg(out, t('正在检测订阅…'), true);
+        fetchSubscription(url).then(function (content) {
+          var built = buildCandidates(content, target);
+          if (!built.cands.length) { msg(out, t('订阅无效：未解析到节点'), false); return; }
+          doImport(null, built.cands, built.errs);
+        }).catch(function (e) {
+          msg(out, t('订阅无效：拉取失败（{0}）', (e && e.message) || 'network error'), false);
+        });
+        return;
+      }
+      if (subPending && subPending.mode === 'content' && subPending.raw === text && subCandidates.length) {
+        doImport(subPending, subCandidates, subPending.errs);
+        return;
+      }
+      var built0 = buildCandidates(text, target);
+      doImport(null, built0.cands, built0.errs);
     });
     function fetchSubscription(url) {
       var headers = { 'User-Agent': 'clash.meta' };
@@ -2013,22 +2076,50 @@
       var text = $('sub-content').value;
       if (!text.trim()) { msg(out, t('请先粘贴要导入的内容'), false); return; }
       var target = importTargetGroup();
-      function useContent(content) {
-        var built = buildCandidates(content, target);
-        if (!built.cands.length) { msg(out, t('没有从内容里解析出任何节点'), false); return; }
+      var url = Core.extractSubUrl(text);
+      if (!url) {
+        // 粘贴的订阅内容 / 节点链接 / Clash YAML：解析成候选列表，可勾选、改地点、检测国家
+        var built = buildCandidates(text, target);
+        if (!built.cands.length) {
+          resetSubResults();
+          msg(out, built.errs.length ? t('没有从内容里解析出任何节点') + '（' + built.errs[0] + '）' : t('没有从内容里解析出任何节点'), false);
+          return;
+        }
+        subDetectSeq++;
+        subPending = { mode: 'content', raw: text, target: target, cands: built.cands, errs: built.errs };
         subCandidates = built.cands;
         renderSubCandidates(); applyI18n($('sub-candidates'));
         msg(out, t('已解析出 {0} 个节点，请勾选要添加的', built.cands.length), true);
+        return;
       }
-      var compact = text.replace(/\s+/g, '');
-      var url = null;
-      if (/^https?:\/\/\S+$/.test(compact)) url = compact;
-      else { var m = text.match(/https?:\/\/\S+/i); if (m) url = m[0]; }
-      if (!url) { useContent(text); return; }
-      msg(out, t('正在拉取订阅内容…'), true);
-      fetchSubscription(url).then(useContent).catch(function (e) {
-        msg(out, t('拉取订阅失败：{0}（也可以把订阅内容直接粘贴到上方框里导入）', (e && e.message) || 'network error'), false);
+      // 订阅链接：只检测是否有效并显示节点数量（不铺开候选列表）
+      var seq = ++subDetectSeq;
+      resetSubResults();
+      msg(out, t('正在检测订阅…'), true);
+      fetchSubscription(url).then(function (content) {
+        if (seq !== subDetectSeq) return;
+        var curTarget = importTargetGroup();
+        var built2 = buildCandidates(content, curTarget);
+        if (!built2.cands.length) { msg(out, t('订阅无效：未解析到节点'), false); return; }
+        subPending = { mode: 'url', raw: text, url: url, target: curTarget, cands: built2.cands, errs: built2.errs };
+        renderSubDetected(subPending); applyI18n($('sub-candidates'));
+        // 摘要卡里已有「订阅有效 + 节点数」，这里清空重复的行内提示，只弹一次 toast
+        var succMsg = $('sub-msg');
+        if (succMsg) { succMsg.textContent = ''; succMsg.className = 'msg'; }
+        toast(t('订阅有效：共 {0} 个节点', built2.cands.length), true);
+      }).catch(function (e) {
+        if (seq !== subDetectSeq) return;
+        msg(out, t('订阅无效：拉取失败（{0}）', (e && e.message) || 'network error'), false);
       });
+    });
+    // 改动输入内容后清掉上一次的解析结果，避免拿着旧结果去导入
+    $('sub-content').addEventListener('input', function () {
+      if (!subPending) return;
+      if ($('sub-content').value === subPending.raw) return;
+      subDetectSeq++;
+      resetSubResults();
+      var sm = $('sub-msg');
+      if (sm) { sm.textContent = ''; sm.className = 'msg'; }
     });
     $('sub-candidates').addEventListener('change', function (e) {
       if (e.target.matches('input[type="checkbox"][data-ci]')) updateCandCount();
@@ -2049,13 +2140,24 @@
       if (btn.id === 'cand-all-btn') { boxes.forEach(function (b) { b.checked = true; }); updateCandCount(); return; }
       if (btn.id === 'cand-none-btn') { boxes.forEach(function (b) { b.checked = false; }); updateCandCount(); return; }
       if (btn.id === 'cand-detect-btn') { detectCountries(btn); return; }
+      if (btn.id === 'sub-import-all-btn') {
+        if (!subPending || subPending.mode !== 'url' || !subPending.cands.length) return;
+        var pendingUrl = subPending;
+        var targetUrl = importTargetGroup();
+        resetSubResults();
+        $('sub-content').value = '';
+        importCandidates(remapCandidates(pendingUrl.cands, pendingUrl, targetUrl), pendingUrl.errs || [], $('sub-msg'));
+        return;
+      }
       if (btn.id === 'cand-add-btn') {
+        var pendingContent = subPending;
+        var targetContent = importTargetGroup();
         var picked = [];
         boxes.forEach(function (b) { if (b.checked) picked.push(subCandidates[Number(b.dataset.ci)]); });
         if (!picked.length) { msg($('sub-msg'), t('请先勾选要添加的节点'), false); return; }
-        subCandidates = [];
-        renderSubCandidates();
-        importCandidates(picked, [], $('sub-msg'));
+        resetSubResults();
+        $('sub-content').value = '';
+        importCandidates(remapCandidates(picked, pendingContent, targetContent), [], $('sub-msg'));
       }
     });
 
