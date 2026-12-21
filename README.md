@@ -45,7 +45,7 @@
 
 ### 实时预览与拖动排序
 
-- **实时预览**：工作台**左侧预览区**（桌面）或「预览」页（手机）实时展示导出配置中的**全部 30+ 个分流组/策略组**（默认代理、手动选择、自定义分组、订阅分组、14 个服务组、AdBlock、直连、11 个地区组、其他节点）及其成员：地区组/自定义组/手动选择显示实际节点列表，服务组显示可选成员与默认项，订阅分组标注由客户端加载；按「全部 / 核心 / 服务 / 地区 / 自定义 / 订阅」分类筛选；节点增删改、分组移动、订阅变化后即时刷新。
+- **实时预览**：工作台**左侧预览区**（桌面）或「预览」页（手机）实时展示导出配置中的**全部 30+ 个分流组/策略组**（默认代理、手动选择、自定义分组、订阅分组、14 个服务组、AdBlock、直连、11 个地区组、其他节点）及其成员：地区组/自定义组/手动选择显示实际节点列表，服务组显示可选成员与默认项，订阅分组标注由客户端加载；按「全部 / 核心 / 服务 / 地区 / 自定义 / 订阅」分类筛选；地区组与直连组使用随应用打包的 Qure 风格国旗 SVG（`www/assets/flags/`，不依赖系统 emoji 字体，Windows 桌面端 / 网页版 / 移动端显示一致）；节点增删改、分组移动、订阅变化后即时刷新。
 - **拖动调整分组顺序**：拖动分组卡片左侧的 ⋮⋮ 手柄调整 `proxy-groups` 顺序，顺序保存在本地 `settings.groupOrder`，并随 YAML 导出。
 - **拖动调整节点顺序**：拖动节点前的 ⋮⋮ 手柄调整该组内节点顺序；只重排这些节点在 `state.nodes` 中占用的位置，写入导出 YAML 的 `proxies` 顺序，因此影响所有按节点筛选的分组（地区组、自定义组、其他节点、手动选择）以及 `url-test` / `fallback` 的尝试顺序，其余节点位置不变。
 
@@ -205,7 +205,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、数据目录升级兼容、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、订阅链接检测与我的模板、订阅检测按钮与源↔节点同步、粘贴源分组与国家检测、订阅拉取修复与多格式订阅导入（Worker 代理 / UA 重试 / 导入为本地节点）、订阅导入按订阅名自动建同名分组并复用已有分组、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）、移动端 PWA 清单/Capacitor 安全项/安全区触控/返回键弹窗等 **58 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、数据目录升级兼容、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、订阅链接检测与我的模板、订阅检测按钮与源↔节点同步、粘贴源分组与国家检测、订阅拉取修复与多格式订阅导入（Worker 代理 / UA 重试 / 导入为本地节点）、订阅导入按订阅名自动建同名分组并复用已有分组、预览地区/直连分组本地 SVG 国旗（不依赖 emoji 字体）、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）、移动端 PWA 清单/Capacitor 安全项/安全区触控/返回键弹窗等 **59 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -224,6 +224,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 │   └── index.mjs               # Cloudflare Worker：/api/sub（长链/短链）、/s/<id> 解密订阅 YAML、SubStore Durable Object
 ├── www/                        # 网页应用本体（无构建步骤，多端共用）
 │   ├── index.html
+│   ├── assets/flags/           # 预览用地区/直连分组国旗 SVG（Qure 风格，随三端打包）
 │   ├── css/style.css
 │   ├── js/core.js              # 核心逻辑：解析 / 链接生成 / 订阅解析 / YAML 生成 / 校验
 │   ├── js/app.js               # 界面与本地存储、更新检查
@@ -263,7 +264,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 
 ## 分组与规则来源
 
-本工具导出配置的代理分组方式与分流规则来自 **[Bettbox](https://github.com/appshubcc/Bettbox) 托管模式**内置脚本，规则集来自 [appshubcc/bett-rules](https://github.com/appshubcc/bett-rules)，Bettbox 脚本源流为 [AIsouler/MyClash](https://github.com/AIsouler/MyClash)，分组图标为 Qure 风格 SVG 图标集。本工具仅将其静态化到导出的 YAML 中，与 Bettbox 项目无隶属关系。DNS 方案同样基于该脚本思路，可在设置页切换/调整。
+本工具导出配置的代理分组方式与分流规则来自 **[Bettbox](https://github.com/appshubcc/Bettbox) 托管模式**内置脚本，规则集来自 [appshubcc/bett-rules](https://github.com/appshubcc/bett-rules)，Bettbox 脚本源流为 [AIsouler/MyClash](https://github.com/AIsouler/MyClash)，分组图标为 Qure 风格 SVG 图标集（导出 YAML 引用其 CDN 地址；界面预览用的地区/直连分组国旗 SVG 已打包在 `www/assets/flags/`）。本工具仅将其静态化到导出的 YAML 与预览中，与 Bettbox 项目无隶属关系。DNS 方案同样基于该脚本思路，可在设置页切换/调整。
 
 ---
 

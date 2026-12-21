@@ -1233,6 +1233,41 @@ test('23.4 导入为本地节点按订阅名取分组，并提示分组与多语
 });
 
 // ---------------------------------------------------------------------------
+// 24) 预览地区/直连分组国旗：使用随应用打包的 SVG，三端显示一致
+// ---------------------------------------------------------------------------
+test('24.1 地区/直连分组使用本地国旗 SVG，不依赖系统 emoji 字体', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var cssSrc = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  var pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  var cap = JSON.parse(fs.readFileSync(path.join(root, 'capacitor.config.json'), 'utf8'));
+  assert.ok(appSrc.indexOf('var GROUP_FLAGS = {') !== -1, '应有地区/直连分组国旗映射');
+  assert.ok(appSrc.indexOf('function groupIconHtml(name)') !== -1, '应有统一的分组图标渲染函数');
+  assert.ok(appSrc.indexOf('\'<img class="gflag" src="assets/flags/\' + code + \'.svg" alt="" draggable="false">\'') !== -1, '国旗应使用本地 SVG <img>');
+  assert.strictEqual((appSrc.match(/groupIconHtml\(/g) || []).length >= 3, true, '预览列表与分组管理应共用 groupIconHtml');
+  // 不再用旗帜 emoji 作为分组图标（Windows 桌面端 / 网页会退化成 CN、HK 字母）
+  ['香港', '日本', '美国', '新加坡', '台湾', '德国', '英国', '韩国', '澳大利亚', '瑞士', '荷兰'].forEach(function (name) {
+    var m = new RegExp("'" + name + "': '([^']+)'").exec(appSrc);
+    assert.ok(m, '应配置分组国旗：' + name);
+    assert.strictEqual(/[\uD83C][\uDDE6-\uDDFF]/.test(m[1]), false, name + ' 不应使用旗帜 emoji');
+  });
+  var map = { '直连': 'cn', '香港': 'hk', '日本': 'jp', '美国': 'us', '新加坡': 'sg', '台湾': 'cn', '德国': 'de', '英国': 'gb', '韩国': 'kr', '澳大利亚': 'au', '瑞士': 'ch', '荷兰': 'nl' };
+  Object.keys(map).forEach(function (name) {
+    var code = map[name];
+    assert.ok(appSrc.indexOf("'" + name + "': '" + code + "'") !== -1, name + ' 应映射到 ' + code);
+    var f = path.join(root, 'www', 'assets', 'flags', code + '.svg');
+    assert.ok(fs.existsSync(f), '缺少本地国旗文件：' + code + '.svg');
+    var svg = fs.readFileSync(f, 'utf8');
+    assert.ok(/^<svg[\s>]/.test(svg) && svg.indexOf('viewBox="0 0 144 144"') !== -1, code + '.svg 应为自包含 SVG');
+    assert.strictEqual(/href="https?:|<image\b/i.test(svg), false, code + '.svg 不应依赖外部资源');
+  });
+  assert.ok(!/GROUP_ICONS\s*=\s*\{[^}]*'香港'/.test(appSrc), '地区分组不应再走 emoji 图标表');
+  assert.ok(/\.gicon\s+\.gflag\s*\{[^}]*width:\s*18px/.test(cssSrc) && cssSrc.indexOf('object-fit: contain') !== -1, '应定义预览国旗图片样式');
+  assert.ok(pkg.build && Array.isArray(pkg.build.files) && pkg.build.files.indexOf('www/**/*') !== -1, '桌面打包应包含 www/assets/flags');
+  assert.strictEqual(cap.webDir, 'www', '移动端 Capacitor 应打包 www/assets/flags');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
