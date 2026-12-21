@@ -540,21 +540,32 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
 .rule-list { display: flex; flex-direction: column; gap: 7px; }
 .rule-item { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 9px 11px 9px 13px; flex-wrap: wrap; transition: border-color .15s, box-shadow .15s; }
 .rule-item:hover { border-color: var(--border-strong); }
-.rule-item.builtin-rule { background: var(--surface-2); }
 .rule-item.after-match { border-color: var(--warn-border); background: var(--warn-soft); }
 .rule-info { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .rule-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .rule-name { flex: 0 0 auto; padding: 2px 5px !important; font-size: 13.5px !important; font-weight: 700; border-radius: 7px !important; color: var(--text); background: transparent; border-color: transparent; }
 .rule-name:hover { border-color: var(--border-strong); background: var(--surface); }
 .rule-name:focus { border-color: var(--primary); background: var(--surface); }
-.rule-tag-input { flex: 0 0 auto; padding: 2px 9px !important; font-size: 11px !important; font-weight: 600; border-radius: 999px !important; background: var(--primary-soft); color: var(--primary); border-color: transparent; text-align: center; }
-.rule-tag-input:hover { border-color: var(--primary); }
-.rule-tag-input:focus { border-color: var(--primary); background: var(--surface); text-align: left; }
-.rule-default-badge { font-size: 10.5px; padding: 2px 7px; }
+/* 标签配色：浅色半透明底 + 同色描边与文字（SubBoost 徽章风格），明暗主题通用 */
+.tone-blue { --tag-fg: var(--primary); --tag-bg: color-mix(in srgb, var(--primary) 12%, transparent); --tag-border: color-mix(in srgb, var(--primary) 38%, transparent); }
+.tone-green { --tag-fg: var(--success); --tag-bg: color-mix(in srgb, var(--success) 12%, transparent); --tag-border: color-mix(in srgb, var(--success) 38%, transparent); }
+.tone-amber { --tag-fg: var(--warn); --tag-bg: color-mix(in srgb, var(--warn) 12%, transparent); --tag-border: color-mix(in srgb, var(--warn) 38%, transparent); }
+.tone-red { --tag-fg: var(--danger); --tag-bg: color-mix(in srgb, var(--danger) 12%, transparent); --tag-border: color-mix(in srgb, var(--danger) 38%, transparent); }
+.tone-violet { --tag-fg: var(--purple); --tag-bg: color-mix(in srgb, var(--purple) 12%, transparent); --tag-border: color-mix(in srgb, var(--purple) 38%, transparent); }
+.tone-teal { --tag-fg: var(--teal); --tag-bg: color-mix(in srgb, var(--teal) 12%, transparent); --tag-border: color-mix(in srgb, var(--teal) 38%, transparent); }
+.tone-slate { --tag-fg: var(--text-2); --tag-bg: color-mix(in srgb, var(--text-2) 10%, transparent); --tag-border: color-mix(in srgb, var(--text-2) 32%, transparent); }
+.rule-list .rule-tag-input { flex: 0 0 auto; padding: 2px 10px !important; font-size: 11px !important; font-weight: 600; border-radius: 999px !important; background: var(--tag-bg); color: var(--tag-fg); border: 1px solid var(--tag-border); text-align: center; box-shadow: none; transition: border-color .15s, box-shadow .15s, background .15s; }
+.rule-list .rule-tag-input:hover { border-color: var(--tag-fg); }
+.rule-list .rule-tag-input:focus { border-color: var(--tag-fg); background: var(--tag-bg); color: var(--tag-fg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-fg) 16%, transparent); text-align: left; }
 .rule-text { display: block; font-family: var(--mono); font-size: 12px; color: var(--text-2); word-break: break-all; line-height: 1.45; }
 .rule-side { display: flex; align-items: center; gap: 9px; flex: none; margin-left: auto; }
 .rule-target { display: flex; align-items: center; min-width: 0; }
-.rule-side select.rule-target-sel { width: auto; max-width: 150px; padding: 5px 26px 5px 9px; font-size: 12px; font-weight: 600; border-radius: 8px; }
+.rule-list .rule-target-tag { position: relative; display: inline-flex; align-items: center; max-width: 170px; border-radius: 999px; border: 1px solid var(--tag-border); background: var(--tag-bg); color: var(--tag-fg); transition: border-color .15s, box-shadow .15s; }
+.rule-list .rule-target-tag:hover { border-color: var(--tag-fg); }
+.rule-list .rule-target-tag:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-fg) 16%, transparent); }
+.rule-list .rule-target-tag::after { content: ""; position: absolute; right: 10px; top: 50%; width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 4.5px solid currentColor; transform: translateY(-50%); pointer-events: none; opacity: .75; }
+.rule-list select.rule-target-sel { appearance: none; -webkit-appearance: none; width: auto; max-width: 168px; padding: 3px 24px 3px 11px; height: auto; border: none; border-radius: 999px; background: transparent; background-image: none; color: inherit; font-size: 11px; font-weight: 600; line-height: 1.5; box-shadow: none; outline: none; text-overflow: ellipsis; }
+.rule-list select.rule-target-sel:focus { background: transparent; border: none; box-shadow: none; }
 .rule-order { display: flex; align-items: center; gap: 5px; }
 .rule-order-label { font-size: 11px; font-weight: 600; color: var(--text-3); white-space: nowrap; }
 .rule-order-input { width: 52px !important; height: 30px; padding: 4px 4px !important; text-align: center; font-size: 12.5px !important; font-weight: 700; border-radius: 8px !important; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
@@ -718,10 +729,11 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
   .rule-info { flex-basis: 100%; }
   .rule-side { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 8px; }
   .rule-target { flex: 1 1 120px; }
-  .rule-side select.rule-target-sel { width: 100%; max-width: none; font-size: 14px; }
+  .rule-list .rule-target-tag { width: 100%; max-width: none; }
+  .rule-list select.rule-target-sel { width: 100%; max-width: none; font-size: 14px; padding: 7px 26px 7px 13px; }
   .rule-order { flex: none; margin-left: auto; }
   .rule-name { font-size: 16px !important; padding: 4px 6px !important; }
-  .rule-tag-input { font-size: 13px !important; padding: 4px 9px !important; }
+  .rule-list .rule-tag-input { font-size: 13px !important; padding: 4px 10px !important; }
   .rule-order-input { width: 58px !important; height: 40px; padding: 4px !important; font-size: 16px !important; }
   .rule-order-btns .icon-btn.xs { width: 30px; height: 20px; border-radius: 6px; }
   .rule-del-btn { width: 34px; height: 34px; }

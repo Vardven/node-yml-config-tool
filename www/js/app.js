@@ -1296,8 +1296,32 @@
   function ruleFieldWidth(text, min, max) {
     var w = 0;
     String(text || '').split('').forEach(function (c) { w += c.charCodeAt(0) > 0x2e7f ? 1.9 : 1; });
-    return Math.max(min, Math.min(max, Math.ceil(w + 2.5))) + 'ch';
+    return Math.max(min, Math.min(max, Math.ceil(w + 3.5))) + 'ch';
   }
+  // 规则卡片标签配色：参考 SubBoost 的浅底半透明 + 同色描边/文字徽章风格
+  var RULE_TARGET_TONES = {
+    'DIRECT': 'green', '直连': 'green', '🇨🇳 直连 | IPv4优先': 'green', '🇨🇳 直连 | IPv6优先': 'green',
+    'REJECT': 'red', 'REJECT-DROP': 'red', 'PASS': 'amber', 'GLOBAL': 'amber',
+    '默认代理': 'blue', '手动选择': 'blue', 'AdBlock': 'amber', 'AI': 'violet',
+    'YouTube': 'red', 'Netflix': 'red', 'TikTok': 'red', 'Twitter': 'blue', 'Meta': 'blue',
+    'Google': 'blue', 'Microsoft': 'blue', 'Telegram': 'blue', 'FCM': 'teal', 'Steam': 'teal',
+    'Crypto': 'amber', 'GitHub': 'slate', 'Apple': 'slate', '其他节点': 'teal'
+  };
+  var RULE_TAG_TONES = {
+    '局域网': 'green', '国内直连': 'green', '广告': 'amber', '兜底': 'amber', 'AI': 'violet',
+    '视频': 'red', '通讯': 'blue', '社交': 'blue', '游戏': 'teal', '开发': 'slate', '金融': 'amber',
+    '境外': 'blue', '全局': 'red', 'Google': 'blue', '微软': 'blue', '苹果': 'slate', '短视频': 'red',
+    '域名': 'teal', 'IP': 'teal', '逻辑': 'slate', '自定义': 'slate'
+  };
+  function ruleTone(map, name) {
+    var s = String(name || '');
+    if (map[s]) return map[s];
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return ['blue', 'green', 'amber', 'violet', 'teal'][h % 5];
+  }
+  function ruleTargetTone(name) { return ruleTone(RULE_TARGET_TONES, name); }
+  function ruleTagTone(tag) { return ruleTone(RULE_TAG_TONES, tag); }
   function renderRules() {
     var targets = Core.ruleTargets(state);
     var box = $('rule-list');
@@ -1313,16 +1337,15 @@
       if (r.type === 'MATCH') seenMatch = true;
       // 所有规则（含默认内置规则）都可自由调整：名称、应用标签、目标策略组、顺序与删除
       var nameHtml = '<input class="rule-name rule-name-input" data-idx="' + i + '" value="' + esc(info.name) + '" style="width:' + ruleFieldWidth(info.name, 6, 30) + '" aria-label="' + esc(t('规则名称（可选）')) + '" maxlength="40">';
-      var tagHtml = '<input class="rule-tag rule-tag-input" data-idx="' + i + '" value="' + esc(info.tag) + '" style="width:' + ruleFieldWidth(info.tag, 5, 18) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">' +
-        (r.builtin ? '<span class="badge rule-default-badge" title="' + esc(t('内置默认规则，可自由调整')) + '">' + esc(t('默认')) + '</span>' : '');
-      var targetCtl = '<select class="rule-target-sel" data-idx="' + i + '" aria-label="' + esc(t('目标策略组')) + '">' + opts + '</select>';
+      var tagHtml = '<input class="rule-tag rule-tag-input tone-' + ruleTagTone(info.tag) + '" data-idx="' + i + '" value="' + esc(info.tag) + '" style="width:' + ruleFieldWidth(info.tag, 6, 20) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">';
+      var targetCtl = '<span class="rule-target-tag tone-' + ruleTargetTone(r.target) + '"><select class="rule-target-sel" data-idx="' + i + '" aria-label="' + esc(t('目标策略组')) + '">' + opts + '</select></span>';
       var orderCtl = '<input class="rule-order-input" data-idx="' + i + '" type="number" inputmode="numeric" min="1" max="' + total + '" step="1" value="' + (i + 1) + '" aria-label="' + esc(t('顺序')) + '" title="' + esc(t('输入顺序号后按回车快速调整（1 在最前）')) + '">';
       var orderBtns = '<span class="rule-order-btns">' +
         '<button type="button" class="icon-btn xs" data-ract="up" data-idx="' + i + '" title="' + esc(t('上移')) + '" aria-label="' + esc(t('上移')) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button type="button" class="icon-btn xs" data-ract="down" data-idx="' + i + '" title="' + esc(t('下移')) + '" aria-label="' + esc(t('下移')) + '"' + (i === total - 1 ? ' disabled' : '') + '>↓</button>' +
       '</span>';
       var delBtn = '<button type="button" class="icon-btn xs danger rule-del-btn" data-ract="del" data-idx="' + i + '" title="' + esc(t('删除')) + '" aria-label="' + esc(t('删除')) + '">✕</button>';
-      return '<div class="rule-item' + (r.builtin ? ' builtin-rule' : '') + (afterMatch ? ' after-match' : '') + '" data-rule-idx="' + i + '">' +
+      return '<div class="rule-item' + (afterMatch ? ' after-match' : '') + '" data-rule-idx="' + i + '">' +
         '<div class="rule-info">' +
           '<div class="rule-head">' + nameHtml + tagHtml + '</div>' +
           '<code class="rule-text">' + esc(ruleText(r)) + '</code>' +
@@ -2753,7 +2776,7 @@
       var el = e.target;
       var idx = Number(el && el.dataset ? el.dataset.idx : NaN);
       if (el.closest && el.closest('.rule-target-sel')) {
-        state.rules[idx].target = el.value; save(); refreshPreviewOnly(); return;
+        state.rules[idx].target = el.value; save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list')); return;
       }
       if (el.closest && el.closest('.rule-name-input')) {
         state.rules[idx].name = el.value.trim(); save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list')); return;
