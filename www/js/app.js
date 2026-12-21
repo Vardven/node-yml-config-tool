@@ -2056,7 +2056,10 @@
       if (!src || src.kind !== 'paste') return;
       var owned = state.nodes.filter(function (n) { return n.quickSourceId === srcId; });
       if (!owned.length) { toast(t('请先粘贴内容解析出节点'), false); return; }
+      // 网页 / 移动端无法实测 CDN 节点出口：检测后地点记为 CF，已标记 CF 的不再重复检测；
+      // 桌面端有内核时仍会把 CF 节点作为目标重新实测，成功后改为真实国家。
       var unknownVals = ['', '未知', t('未知'), 'Unknown'];
+      if (!window.nativeProbeExit) unknownVals.push('CF');
       var targets = owned.filter(function (n) { return unknownVals.indexOf(String(n.location || '').trim()) !== -1; });
       if (!targets.length) { toast(t('没有需要检测的节点（都已有国家）'), true); return; }
       if (src.detecting) return;
@@ -2069,7 +2072,7 @@
         targets.forEach(function (n, i) {
           var r = loc.results[i];
           if (r.status === 'ok') { n.location = r.name; n.name = Core.buildNodeName(n); okN++; }
-          else if (r.status === 'cdn') cdnN++;
+          else if (r.status === 'cdn') { n.location = 'CF'; n.name = Core.buildNodeName(n); cdnN++; }
           else failN++;
         });
         src.detecting = false;
@@ -2607,7 +2610,8 @@
       }).catch(function () { return { status: 'fail' }; });
     }
     function detectCountries(btn) {
-      var targets = subCandidates.filter(function (c) { return !c.location; });
+      // 地点为空，或桌面端有内核可重测的 CF 节点（网页/移动端 CF 已标记，不再重复检测）
+      var targets = subCandidates.filter(function (c) { return !c.location || (c.location === 'CF' && !!window.nativeProbeExit); });
       if (!targets.length) { msg($('sub-msg'), t('没有需要检测的节点（都已有国家）'), true); return; }
       btn.disabled = true; btn.textContent = t('检测中…');
       locateTargets(targets, function (c) {
@@ -2617,7 +2621,7 @@
         targets.forEach(function (c, i) {
           var r = loc.results[i];
           if (r.status === 'ok') { c.location = r.name; c.detectNote = ''; okN++; }
-          else if (r.status === 'cdn') { c.detectNote = t('CDN 前置，出口国家不确定'); cdnN++; }
+          else if (r.status === 'cdn') { c.location = 'CF'; c.detectNote = t('CDN 前置，出口国家不确定，地点记为 CF'); cdnN++; }
           else { c.detectNote = t('检测失败'); failN++; }
         });
         renderSubCandidates(); applyI18n($('sub-candidates'));

@@ -1465,6 +1465,38 @@ test('26.3 分流规则页界面：名称/标签/规则/顺序展示、顺序快
 });
 
 // ---------------------------------------------------------------------------
+// 27) CDN 节点无法实测出口时，地点名称记为 CF
+// ---------------------------------------------------------------------------
+test('27.1 检测不了的 Cloudflare 前置节点地点记为 CF，网页端不重复检测、桌面端有内核可重测', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var d1 = appSrc.indexOf('function detectSourceCountries');
+  var d1e = appSrc.indexOf('// 导入源', d1);
+  assert.ok(d1 !== -1 && d1e > d1, '应找到 detectSourceCountries');
+  var b1 = appSrc.slice(d1, d1e);
+  assert.ok(b1.indexOf("if (!window.nativeProbeExit) unknownVals.push('CF');") !== -1, '网页/移动端不应重复检测已标记 CF 的节点');
+  assert.ok(b1.indexOf("else if (r.status === 'cdn') { n.location = 'CF'; n.name = Core.buildNodeName(n); cdnN++; }") !== -1, '粘贴源 CDN 节点地点应改为 CF 并刷新节点名');
+  var d2 = appSrc.indexOf('function detectCountries(btn)');
+  var d2e = appSrc.indexOf("$('parse-sub-btn').addEventListener", d2);
+  assert.ok(d2 !== -1 && d2e > d2, '应找到 detectCountries');
+  var b2 = appSrc.slice(d2, d2e);
+  assert.ok(b2.indexOf("c.location === 'CF' && !!window.nativeProbeExit") !== -1, '桌面端有内核时应允许重测 CF 节点');
+  assert.ok(b2.indexOf("c.location = 'CF'; c.detectNote = t('CDN 前置，出口国家不确定，地点记为 CF'); cdnN++;") !== -1, '候选节点检测 CDN 应写入 CF 地点与说明');
+  assert.strictEqual(Core.buildNodeName({ groupName: '白嫖', location: 'CF', server: 'saas.sin.fan', port: 443 }), '白嫖|CF|saas.sin.fan|443');
+  var key = 'CDN 前置，出口国家不确定，地点记为 CF';
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    var v = ctx.window.t(key);
+    assert.notStrictEqual(v, key, lang + ' 缺少翻译：' + key);
+    assert.ok(v.indexOf('CF') !== -1, lang + ' 翻译应保留 CF');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
