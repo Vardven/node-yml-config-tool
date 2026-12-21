@@ -1363,6 +1363,108 @@ test('25.3 桌面端出口实测接线：主进程 IPC / preload / 前端定位�
 });
 
 // ---------------------------------------------------------------------------
+// 26) 分流规则页改版：名称 + 应用标签 + 规则 + 顺序直观展示，顺序快捷调整，新规则插在局域网后
+// ---------------------------------------------------------------------------
+test('26.1 规则展示元数据：默认规则全部有可读名称与应用标签，自定义可覆盖与自动归类', function () {
+  ['full', 'standard', 'lite'].forEach(function (tpl) {
+    Core.defaultRules(tpl).forEach(function (r) {
+      var key = r.type + '|' + (r.payload || '');
+      assert.ok(Core.RULE_META[key], tpl + ' 缺少规则元数据：' + key);
+      var info = Core.ruleDisplayInfo(r);
+      assert.ok(info.name && info.tag, tpl + ' 规则缺少名称或标签：' + key);
+    });
+  });
+  assert.deepStrictEqual(
+    { name: Core.ruleDisplayInfo({ type: 'RULE-SET', payload: 'ai' }).name, tag: Core.ruleDisplayInfo({ type: 'RULE-SET', payload: 'ai' }).tag },
+    { name: 'AI 服务', tag: 'AI' }
+  );
+  assert.strictEqual(Core.ruleDisplayInfo({ type: 'RULE-SET', payload: 'cryptocurrency' }).tag, '金融');
+  assert.strictEqual(Core.ruleDisplayInfo({ type: 'RULE-SET', payload: 'private' }).name, '局域网 / 私有地址');
+  assert.strictEqual(Core.ruleDisplayInfo({ type: 'AND', payload: '((NETWORK,UDP),(DST-PORT,443))' }).tag, '全局');
+  assert.strictEqual(Core.ruleDisplayInfo({ type: 'MATCH', payload: '' }).name, '兜底规则');
+  var c = Core.ruleDisplayInfo({ type: 'RULE-SET', payload: 'ai', name: '我的 AI', tag: '工作' });
+  assert.strictEqual(c.name, '我的 AI');
+  assert.strictEqual(c.tag, '工作');
+  var d = Core.ruleDisplayInfo({ type: 'DOMAIN-SUFFIX', payload: 'cexpm.com' });
+  assert.strictEqual(d.name, 'cexpm.com');
+  assert.strictEqual(d.tag, '域名');
+  assert.strictEqual(Core.ruleDisplayInfo({ type: 'IP-CIDR', payload: '1.2.3.0/24' }).tag, 'IP');
+  assert.strictEqual(Core.ruleDisplayInfo({ type: 'GEOIP', payload: 'US' }).tag, 'IP');
+});
+
+test('26.2 自定义规则默认插入局域网规则后；顺序号与上下移移动正确', function () {
+  var rules = Core.defaultRules('full');
+  assert.strictEqual(rules[0].payload, 'private');
+  assert.strictEqual(rules[1].payload, 'private_ip');
+  assert.strictEqual(Core.customRuleInsertIndex(rules), 2, '应插在 private / private_ip 之后');
+  rules.splice(2, 0, { type: 'DOMAIN-SUFFIX', payload: 'cexpm.com', target: 'DIRECT', builtin: false, name: '山西诚骁', tag: '支付平台' });
+  assert.strictEqual(Core.customRuleInsertIndex(rules), 3, '后续自定义规则应追加在已有自定义规则之后');
+  assert.strictEqual(Core.customRuleInsertIndex(Core.defaultRules('lite')), 2, '精简版同样插在局域网规则之后');
+  // 顺序号：从索引 2 移到索引 4（即第 5 位）
+  assert.strictEqual(Core.moveRule(rules, 2, 4), true);
+  assert.strictEqual(rules[4].payload, 'cexpm.com');
+  // 移到最前
+  assert.strictEqual(Core.moveRule(rules, 4, 0), true);
+  assert.strictEqual(rules[0].payload, 'cexpm.com');
+  // 越界 / 原地不动不改动顺序
+  assert.strictEqual(Core.moveRule(rules, 0, 999), false);
+  assert.strictEqual(Core.moveRule(rules, -1, 2), false);
+  assert.strictEqual(Core.moveRule(rules, 3, 3), false);
+  assert.strictEqual(rules[0].payload, 'cexpm.com');
+  // 无局域网规则时插到最前；不插到 MATCH 之后
+  var noLan = [{ type: 'RULE-SET', payload: 'category-ads', builtin: true }, { type: 'MATCH', payload: '', builtin: true }];
+  assert.strictEqual(Core.customRuleInsertIndex(noLan), 0);
+  var beforeMatch = [{ type: 'RULE-SET', payload: 'private', builtin: true }, { type: 'RULE-SET', payload: 'private_ip', builtin: true }, { type: 'MATCH', payload: '', builtin: true }, { type: 'DOMAIN', payload: 'x.com', builtin: false }];
+  assert.strictEqual(Core.customRuleInsertIndex(beforeMatch), 2, '不应插到 MATCH 之后');
+});
+
+test('26.3 分流规则页界面：名称/标签/规则/顺序展示、顺序快捷调整与六语翻译', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var cssSrc = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  var htmlSrc = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  var rStart = appSrc.indexOf('function renderRules()');
+  var rEnd = appSrc.indexOf('function syncRuleType()', rStart);
+  var render = appSrc.slice(rStart, rEnd);
+  assert.ok(render.indexOf('Core.ruleDisplayInfo(r)') !== -1, '渲染应使用 ruleDisplayInfo');
+  assert.ok(render.indexOf('rule-title') !== -1 && render.indexOf('rule-tag-badge') !== -1, '内置规则应显示名称与标签徽章');
+  assert.ok(render.indexOf('rule-tag-input') !== -1 && render.indexOf('rule-name-input') !== -1, '自定义规则应可编辑名称与应用标签');
+  assert.ok(render.indexOf('type="number"') !== -1 && render.indexOf('rule-order-input') !== -1 && render.indexOf('rule-order-static') !== -1, '应显示顺序号输入框 / 固定序号');
+  assert.ok(render.indexOf('data-ract="up"') !== -1 && render.indexOf('data-ract="down"') !== -1 && render.indexOf('rule-order-btns') !== -1, '应提供快捷上移/下移按钮');
+  assert.ok(render.indexOf('rule-target-pill') !== -1 && render.indexOf('rule-target-sel') !== -1, '应清晰展示目标分组');
+  assert.ok(render.indexOf('after-match') !== -1, 'MATCH 之后的规则应有醒目标记');
+  // 事件接线
+  var evStart = appSrc.indexOf("$('rule-list').addEventListener('change'", rEnd);
+  var evEnd = appSrc.indexOf("$('reset-rules-btn')", evStart);
+  var events = appSrc.slice(evStart, evEnd);
+  assert.ok(events.indexOf('rule-order-input') !== -1 && events.indexOf('Core.moveRule(state.rules, from, want - 1)') !== -1, '顺序号 change 应调用 moveRule');
+  assert.ok(events.indexOf('rule-tag-input') !== -1 && events.indexOf('state.rules[idx].tag = el.value.trim()') !== -1, '标签输入应保存到规则');
+  assert.ok(/Core\.moveRule\(state\.rules, i, i - 1\)/.test(events) && /Core\.moveRule\(state\.rules, i, i \+ 1\)/.test(events), '上下移应走 moveRule');
+  assert.ok(events.indexOf('var insIdx = Core.customRuleInsertIndex(state.rules);') !== -1 && events.indexOf('state.rules.splice(insIdx, 0, newRule)') !== -1, '添加规则应插到局域网规则之后');
+  assert.ok(events.indexOf("tag: $('rule-tag') ? $('rule-tag').value.trim() : ''") !== -1, '新规则应保存应用标签');
+  // HTML / CSS
+  assert.ok(htmlSrc.indexOf('id="rule-tag"') !== -1 && htmlSrc.indexOf('应用标签（可选）') !== -1, '添加规则表单应有应用标签输入');
+  assert.ok(htmlSrc.indexOf('新规则默认插在局域网规则之后') !== -1, '提示文案应说明默认插入位置');
+  ['.rule-info', '.rule-title', '.rule-tag-badge', '.rule-tag-input', '.rule-order-input', '.rule-order-btns', '.rule-order-static', '.rule-target-pill', '.rule-item.after-match'].forEach(function (sel) {
+    assert.ok(cssSrc.indexOf(sel) !== -1, '缺少样式：' + sel);
+  });
+  // 六种语言翻译
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  var keys = ['应用标签', '应用标签（可选）', '如 支付平台 / 新闻资讯', '如 Stripe（仅写入注释，方便辨认）',
+    '输入顺序号后按回车快速调整（1 在最前）', '默认规则顺序固定',
+    '带「默认」标记的规则完全锁定（目标与顺序不可改、不能删除）；自己添加的规则可删除，并用「顺序」数字框或 ↑↓ 快速调整位置（新规则默认插在局域网规则之后）。规则按从上到下匹配，MATCH 是兜底规则，导出时会自动忽略排在它之后的规则。'];
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    keys.forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k.slice(0, 24));
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

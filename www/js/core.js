@@ -748,6 +748,95 @@
     });
     return out;
   }
+  // 分流规则展示元数据：把 RULE-SET,ai / RULE-SET,cryptocurrency 这类原始规则
+  // 转成「名称 + 应用标签」，供分流规则页一眼看出是哪个应用、哪类分流走哪个分组。
+  var RULE_META = {
+    'RULE-SET|private': { name: '局域网 / 私有地址', tag: '局域网' },
+    'RULE-SET|private_ip': { name: '私有 IP 网段', tag: '局域网' },
+    'RULE-SET|category-ads': { name: '广告拦截', tag: '广告' },
+    'RULE-SET|geolocation-cn': { name: '中国大陆网站', tag: '国内直连' },
+    'RULE-SET|microsoft_cn': { name: '微软中国服务', tag: '国内直连' },
+    'RULE-SET|games_cn': { name: '国内游戏平台', tag: '游戏' },
+    'RULE-SET|games_download_cn': { name: '国内游戏下载', tag: '游戏' },
+    'RULE-SET|apple_cn': { name: '苹果中国服务', tag: '国内直连' },
+    'RULE-SET|nvidia_cn': { name: 'NVIDIA 中国服务', tag: '国内直连' },
+    'RULE-SET|synology': { name: '群晖 NAS', tag: '国内直连' },
+    'AND|((NETWORK,UDP),(DST-PORT,443))': { name: 'QUIC 阻断（UDP 443）', tag: '全局' },
+    'RULE-SET|ai': { name: 'AI 服务', tag: 'AI' },
+    'RULE-SET|youtube': { name: 'YouTube', tag: '视频' },
+    'RULE-SET|googlefcm': { name: 'Google FCM 推送', tag: '通讯' },
+    'RULE-SET|google': { name: 'Google 服务', tag: 'Google' },
+    'RULE-SET|telegram': { name: 'Telegram', tag: '通讯' },
+    'RULE-SET|github': { name: 'GitHub', tag: '开发' },
+    'RULE-SET|microsoft': { name: 'Microsoft 服务', tag: '微软' },
+    'RULE-SET|apple': { name: 'Apple 服务', tag: '苹果' },
+    'RULE-SET|steam': { name: 'Steam', tag: '游戏' },
+    'RULE-SET|tiktok': { name: 'TikTok', tag: '短视频' },
+    'RULE-SET|twitter': { name: 'Twitter / X', tag: '社交' },
+    'RULE-SET|meta': { name: 'Meta 服务', tag: '社交' },
+    'RULE-SET|netflix': { name: 'Netflix', tag: '视频' },
+    'RULE-SET|cryptocurrency': { name: '加密货币', tag: '金融' },
+    'RULE-SET|geolocation-!cn': { name: '境外网站', tag: '境外' },
+    'RULE-SET|cn_ip': { name: '中国大陆 IP', tag: '国内直连' },
+    'RULE-SET|openai_ip': { name: 'OpenAI IP', tag: 'AI' },
+    'RULE-SET|google_ip': { name: 'Google IP', tag: 'Google' },
+    'RULE-SET|telegram_ip': { name: 'Telegram IP', tag: '通讯' },
+    'RULE-SET|microsoft_ip': { name: 'Microsoft IP', tag: '微软' },
+    'RULE-SET|apple_ip': { name: 'Apple IP', tag: '苹果' },
+    'RULE-SET|steam_ip': { name: 'Steam IP', tag: '游戏' },
+    'RULE-SET|tiktok_ip': { name: 'TikTok IP', tag: '短视频' },
+    'RULE-SET|twitter_ip': { name: 'Twitter / X IP', tag: '社交' },
+    'RULE-SET|facebook_ip': { name: 'Facebook IP', tag: '社交' },
+    'RULE-SET|netflix_ip': { name: 'Netflix IP', tag: '视频' },
+    'MATCH|': { name: '兜底规则', tag: '兜底' }
+  };
+  function customRuleAutoTag(r) {
+    var ty = String((r && r.type) || '');
+    if (ty === 'MATCH') return '兜底';
+    if (ty === 'DOMAIN' || ty === 'DOMAIN-SUFFIX' || ty === 'DOMAIN-KEYWORD' || ty === 'DOMAIN-REGEX' || ty === 'DOMAIN-WILDCARD') return '域名';
+    if (ty === 'IP-CIDR' || ty === 'IP-CIDR6' || ty === 'GEOIP' || ty === 'SRC-IP-CIDR' || ty === 'SRC-GEOIP' || ty === 'IP-ASN') return 'IP';
+    if (ty === 'AND' || ty === 'OR' || ty === 'NOT' || ty === 'NETWORK') return '逻辑';
+    return '自定义';
+  }
+  function ruleDisplayInfo(r) {
+    r = r || {};
+    var meta = RULE_META[String(r.type || '') + '|' + String(r.payload || '')] || null;
+    var givenName = String(r.name == null ? '' : r.name).trim();
+    var givenTag = String(r.tag == null ? '' : r.tag).trim();
+    var name = givenName || (meta ? meta.name : (r.type === 'MATCH' ? '兜底规则' : String(r.payload || r.type || '')));
+    var tag = givenTag || (meta ? meta.tag : customRuleAutoTag(r));
+    return {
+      name: name, tag: tag,
+      defaultName: meta ? meta.name : (r.type === 'MATCH' ? '兜底规则' : ''),
+      defaultTag: meta ? meta.tag : customRuleAutoTag(r)
+    };
+  }
+  // 自定义规则默认插入位置：局域网规则（private / private_ip）之后，紧跟已有自定义规则；
+  // 新规则永远不会插到 MATCH 之后（如果没有局域网规则则放在最前）。
+  function isLanRule(r) {
+    return !!(r && r.type === 'RULE-SET' && (r.payload === 'private' || r.payload === 'private_ip'));
+  }
+  function customRuleInsertIndex(rules) {
+    var list = Array.isArray(rules) ? rules : [];
+    var idx = 0;
+    while (idx < list.length && isLanRule(list[idx])) idx++;
+    if (idx === 0) {
+      for (var i = 0; i < list.length; i++) { if (isLanRule(list[i])) { idx = i + 1; break; } }
+    }
+    while (idx < list.length && list[idx] && !list[idx].builtin) idx++;
+    var matchIdx = -1;
+    for (var j = 0; j < list.length; j++) { if (list[j] && list[j].type === 'MATCH') { matchIdx = j; break; } }
+    if (matchIdx !== -1 && idx > matchIdx) idx = matchIdx;
+    return idx;
+  }
+  // 将规则从 from 位置移动到 to 位置（均为 0 基索引，最终位置）
+  function moveRule(rules, from, to) {
+    var list = Array.isArray(rules) ? rules : [];
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return false;
+    var item = list.splice(from, 1)[0];
+    list.splice(to, 0, item);
+    return true;
+  }
   // 订阅自动分组：每个订阅在导出的配置里生成一个同名分组（use 对应订阅），
   // 挂在「手动选择」下面。订阅名与内置组/自定义组重名时跳过，避免同名组冲突。
   function subscriptionGroupNames(state) {
@@ -1821,6 +1910,10 @@
     countRulesAfterMatch: countRulesAfterMatch,
     rulesForExport: rulesForExport,
     stripRetiredBuiltinRules: stripRetiredBuiltinRules,
+    RULE_META: RULE_META,
+    ruleDisplayInfo: ruleDisplayInfo,
+    customRuleInsertIndex: customRuleInsertIndex,
+    moveRule: moveRule,
     ruleTargets: ruleTargets,
     RULE_PROVIDERS: RULE_PROVIDERS
   };
