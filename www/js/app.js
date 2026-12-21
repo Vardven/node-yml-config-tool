@@ -509,6 +509,17 @@
       var nameInput = String(src.name || '').trim();
       // 订阅链接变化后，旧的检测结果作废
       if (src.check && src.check.url !== url) src.check = null;
+      // 已转为本地节点的订阅源：地址被改动 / 清空时，清理旧地址导入的本地节点并恢复普通订阅源模式
+      if (src.converted && src.convertedUrl !== url) {
+        var oldConvUrl = src.convertedUrl;
+        if (oldConvUrl) {
+          state.nodes = state.nodes.filter(function (n) { return n.originSubUrl !== oldConvUrl; });
+          delete subNodesCache[oldConvUrl];
+          delete openSubNodes[oldConvUrl];
+        }
+        src.converted = false;
+        src.convertedUrl = '';
+      }
       if (!url) {
         if (src.subId) {
           state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
@@ -517,6 +528,14 @@
         return;
       }
       if (!/^https?:\/\/\S+$/i.test(url)) { src.err = t('不是有效的 http(s) 链接'); return; }
+      if (src.converted && src.convertedUrl === url) {
+        // 已转为本地节点：不再作为 proxy-provider 订阅导出，节点直接进 proxies
+        if (src.subId) {
+          state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
+          src.subId = '';
+        }
+        return;
+      }
       var sub = src.subId ? (state.subscriptions || []).filter(function (s) { return s.id === src.subId; })[0] : null;
       if (sub) {
         var urlChanged = sub.url !== url;
@@ -607,8 +626,14 @@
       var title = isUrl ? t('订阅链接 #{0}', idx + 1) : t('粘贴节点 #{0}', idx + 1);
       var body;
       if (isUrl) {
+        var curUrl = String(src.url || '').trim();
+        var isConverted = !!(src.converted && src.convertedUrl === curUrl);
         body = '<input class="src-name" data-sfield="name" data-sid="' + esc(src.id) + '" type="text" value="' + esc(src.name || '') + '" placeholder="' + esc(t('订阅名称（留空按域名自动命名）')) + '" maxlength="80" autocomplete="off" spellcheck="false" aria-label="' + esc(t('订阅名称（留空按域名自动命名）')) + '">' +
-          '<input class="src-url" data-sfield="url" data-sid="' + esc(src.id) + '" type="url" value="' + esc(src.url || '') + '" placeholder="https://example.com/sub?token=xxx" autocomplete="off" spellcheck="false" aria-label="订阅链接">';
+          '<input class="src-url" data-sfield="url" data-sid="' + esc(src.id) + '" type="url" value="' + esc(src.url || '') + '" placeholder="https://example.com/sub?token=xxx" autocomplete="off" spellcheck="false" aria-label="订阅链接">' +
+          '<div class="src-url-actions">' +
+            '<button type="button" class="btn sm src-import-btn" data-sact="importnodes" data-sid="' + esc(src.id) + '"' + (src.importing ? ' disabled' : '') + '>' + esc(src.importing ? t('导入中…') : (isConverted ? t('重新导入节点') : t('导入为本地节点'))) + '</button>' +
+            '<span class="muted">' + esc(t('支持 Clash 配置、Base64、v2rayN 与链接列表订阅，解析后转为本地节点')) + '</span>' +
+          '</div>';
       } else {
         var curGroup = src.groupName || Core.ALL_GROUP;
         var groupNames = Core.listGroups(state).map(function (g) { return g.name; });
@@ -685,9 +710,13 @@
         if (nameEl && document.activeElement !== nameEl && nameEl.value !== String(src.name || '')) nameEl.value = src.name || '';
         var url = String(src.url || '').trim();
         var chk = src.check && src.check.url === url ? src.check : null;
+        var converted = !!(src.converted && src.convertedUrl === url);
+        var importedCount = converted ? state.nodes.filter(function (n) { return n.originSubUrl === url; }).length : 0;
+        if (converted) total += importedCount;
         if (badge) {
           if (src.nameErr) { badge.className = 'badge warn'; badge.textContent = t('名称无效'); }
           else if (src.err) { badge.className = 'badge warn'; badge.textContent = t('链接无效'); }
+          else if (converted) { badge.className = 'badge ok'; badge.textContent = t('已导入 · {0} 节点', importedCount); }
           else if (chk && chk.ok) { badge.className = 'badge ok'; badge.textContent = t('有效 · {0} 节点', chk.count); }
           else if (chk && !chk.ok) { badge.className = 'badge warn'; badge.textContent = t('订阅无效'); }
           else if (src.subId) { badge.className = 'badge info'; badge.textContent = t('订阅源'); }
@@ -697,8 +726,12 @@
           var errTxt = src.nameErr || src.err;
           if (errTxt) { hint.className = 'src-hint err'; hint.textContent = errTxt; }
           else if (chk && chk.ok) {
+            var fmtTxt = chk.format === 'links' ? t('链接列表（v2rayN 等）') : t('Clash 配置');
+            var ht = t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + fmtTxt + ' · ' + new Date(chk.at).toLocaleTimeString();
+            if (converted) ht += '；' + t('已导入为本地节点');
+            else if (chk.format === 'links') ht += '；' + t('Clash 无法直接加载此格式，请点「导入为本地节点」');
             hint.className = 'src-hint ok';
-            hint.textContent = t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + new Date(chk.at).toLocaleTimeString();
+            hint.textContent = ht;
           } else if (chk && !chk.ok) {
             hint.className = 'src-hint err';
             hint.textContent = chk.error || t('订阅无效');
@@ -897,7 +930,7 @@
       var hasNodes = !!(cache && cache.cands && cache.cands.length);
       var open = !!openSubNodes[url] && hasNodes;
       var note = '';
-      if (chk && chk.ok) note = '<p class="src-hint ok">' + esc(t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + new Date(chk.at).toLocaleTimeString()) + '</p>';
+      if (chk && chk.ok) note = '<p class="src-hint ok">' + esc(t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + new Date(chk.at).toLocaleTimeString() + (src.converted && src.convertedUrl === url ? ' · ' + t('已导入为本地节点') : '')) + '</p>';
       else if (chk && !chk.ok) note = '<p class="src-hint err">' + esc(chk.error || t('订阅无效')) + '</p>';
       var nodesHtml = '';
       if (open) {
@@ -1879,7 +1912,7 @@
         var parsed = parsePasted(content);
         if (!parsed.cands.length) {
           var noNodes = t('订阅无效：未解析到节点');
-          src.check = { url: url, ok: false, count: 0, types: '', at: Date.now(), error: noNodes };
+          src.check = { url: url, ok: false, count: 0, types: '', format: '', at: Date.now(), error: noNodes };
           delete subNodesCache[url];
           openSubNodes[url] = false;
           finish();
@@ -1887,16 +1920,87 @@
           return;
         }
         var typesTxt = subTypeBreakdown(parsed.cands);
-        src.check = { url: url, ok: true, count: parsed.cands.length, types: typesTxt, at: Date.now(), error: '' };
+        var fmt = Core.decodeSubContent(content).yaml ? 'clash' : 'links';
+        src.check = { url: url, ok: true, count: parsed.cands.length, types: typesTxt, format: fmt, at: Date.now(), error: '' };
         subNodesCache[url] = { cands: parsed.cands, errs: parsed.errs };
         finish();
         toast(t('订阅有效：共 {0} 个节点', parsed.cands.length), true);
       }).catch(function (e) {
         var errTxt = t('订阅无效：拉取失败（{0}）', (e && e.message) || 'network error');
-        src.check = { url: url, ok: false, count: 0, types: '', at: Date.now(), error: errTxt };
+        src.check = { url: url, ok: false, count: 0, types: '', format: '', at: Date.now(), error: errTxt };
         delete subNodesCache[url];
         openSubNodes[url] = false;
         finish();
+        toast(errTxt, false);
+      });
+    }
+    // 把订阅链接解析出的节点直接导入为本地节点（支持 Clash YAML / Base64 / v2rayN / 链接列表），
+    // 导入后该订阅不再作为 proxy-provider 导出（v2rayN/base64 订阅 Clash 无法直接加载）。
+    function importSubscriptionNodes(srcId) {
+      var src = findSource(srcId);
+      if (!src || src.kind !== 'url') return;
+      var url = String(src.url || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) { toast(t('请先填写有效的订阅链接'), false); return; }
+      if (src.importing) return;
+      src.importing = true;
+      renderSources();
+      applyI18n($('sources'));
+      function rollback(msg) {
+        src.importing = false;
+        renderSources();
+        applyI18n($('sources'));
+        toast(msg, false);
+      }
+      function doImport(content) {
+        var parsed = parsePasted(content);
+        if (!parsed.cands.length) {
+          src.importing = false;
+          var noNodes = t('订阅无效：未解析到节点');
+          src.check = { url: url, ok: false, count: 0, types: '', format: '', at: Date.now(), error: noNodes };
+          delete subNodesCache[url];
+          renderSources();
+          applyI18n($('sources'));
+          toast(noNodes, false);
+          return;
+        }
+        var fmt = Core.decodeSubContent(content).yaml ? 'clash' : 'links';
+        var typesTxt = subTypeBreakdown(parsed.cands);
+        // 重新导入：先移除该地址以前导入的本地节点，再按最新内容重建
+        state.nodes = state.nodes.filter(function (n) { return n.originSubUrl !== url; });
+        var added = 0, dupCount = 0, suffixCount = 0;
+        parsed.cands.forEach(function (c) {
+          var r = Core.addNode(state, {
+            groupName: Core.ALL_GROUP, location: c.location || t('未知'),
+            type: c.type, server: c.server, port: c.port, details: c.details,
+            originSubUrl: url
+          });
+          if (r.ok) { added++; if (r.suffixed) suffixCount++; } else if (r.dup) dupCount++;
+        });
+        src.check = { url: url, ok: true, count: parsed.cands.length, types: typesTxt, format: fmt, at: Date.now(), error: '' };
+        src.converted = true;
+        src.convertedUrl = url;
+        subNodesCache[url] = { cands: parsed.cands, errs: parsed.errs || [] };
+        // 已转为本地节点：移除订阅，避免生成配置里再出现 Clash 可能不支持的 proxy-provider
+        if (src.subId) {
+          state.subscriptions = (state.subscriptions || []).filter(function (x) { return x.id !== src.subId; });
+          src.subId = '';
+        }
+        src.importing = false;
+        if (!loadIssue) save();
+        renderSources(); renderSubNodesSection(); renderPreview(); renderNodes(); renderGroups(); renderYaml();
+        applyI18n($('sources')); applyI18n($('pane-nodes'));
+        var m = t('导入完成：成功 {0} 条', added);
+        if (dupCount) m += t('，{0} 个节点重复没有导入', dupCount);
+        if (suffixCount) m += t('，{0} 个同名节点已自动添加协议后缀', suffixCount);
+        toast(m, added > 0);
+      }
+      fetchSubscription(url).then(doImport).catch(function (e) {
+        var errTxt = t('订阅无效：拉取失败（{0}）', (e && e.message) || 'network error');
+        src.check = { url: url, ok: false, count: 0, types: '', format: '', at: Date.now(), error: errTxt };
+        delete subNodesCache[url];
+        src.importing = false;
+        if (!loadIssue) save();
+        renderSources(); applyI18n($('sources'));
         toast(errTxt, false);
       });
     }
@@ -2017,6 +2121,8 @@
         applyI18n($('sources'));
       } else if (act === 'check') {
         checkSubscriptionSource(src.id);
+      } else if (act === 'importnodes') {
+        importSubscriptionNodes(src.id);
       } else if (act === 'detect') {
         detectSourceCountries(src.id);
       } else if (act === 'applygroup') {
@@ -2313,11 +2419,40 @@
       doImport(null, built0.cands, built0.errs);
     });
     function fetchSubscription(url) {
-      var headers = { 'User-Agent': 'clash.meta' };
+      var headers = { 'User-Agent': 'Clash/1.18.0' };
       if (window.nativeFetch) return window.nativeFetch(url, headers);
-      return fetch(url, { headers: headers }).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.text();
+      function directFetch() {
+        return fetch(url, { headers: headers }).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        }).catch(function (e) {
+          var m = (e && e.message) || String(e);
+          if (/^HTTP \d+/.test(m)) throw e;
+          throw new Error(t('浏览器跨域限制，请部署到 Cloudflare Workers 或使用桌面端（{0}）', m));
+        });
+      }
+      var canProxy = /^https?:$/i.test(location.protocol) && location.origin && location.origin !== 'null';
+      if (!canProxy) return directFetch();
+      // 网页版优先走同源 Worker 代理：绕过 CORS 并可使用 Clash UA 获取 Clash 格式配置
+      return fetch('/api/fetch-sub?url=' + encodeURIComponent(url), {
+        headers: { 'X-Requested-With': 'node-yml-config-tool' }
+      }).then(function (r) {
+        return r.text().then(function (txt) {
+          if (!r.ok) {
+            if (r.status === 404 || r.status === 405 || r.status === 501) { var pe = { proxyUnavailable: true }; throw pe; }
+            var ue = new Error(txt || ('HTTP ' + r.status));
+            ue.upstream = true;
+            throw ue;
+          }
+          var ct = r.headers.get('content-type') || '';
+          // 静态托管可能把 /api/fetch-sub 回退为 index.html：识别后回退直接拉取
+          if (/text\/html/i.test(ct) && /^\s*(<!doctype html|<html)/i.test(txt)) { var pe2 = { proxyUnavailable: true }; throw pe2; }
+          return txt;
+        });
+      }).catch(function (e) {
+        if (e && e.upstream) throw e;
+        // 非 Workers 部署（代理不存在/网络错误）→ 回退浏览器直连（若订阅站允许 CORS 仍可用）
+        return directFetch();
       });
     }
     function renderSubCandidates() {
