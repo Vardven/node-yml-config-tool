@@ -4,7 +4,32 @@ const path = require('path');
 const fs = require('fs');
 const { normalizeDigest, verifyFileDigest } = require('./update-verify');
 
-app.setName('Clash YML 配置工具');
+// 旧版本（≤ 1.0.0）的 userData 目录按 package name 名为 node-yml-config-tool；
+// 1.1.0 增加 app.setName('Clash YML 配置工具') 后目录变成「Clash YML 配置工具」，
+// 导致升级后 localStorage 路径变化、旧版本地数据「丢失」。这里固定回旧目录，
+// 并在旧目录没有存储数据时把 1.1.0 新目录的数据（若有）复制过来，避免新用户数据丢失。
+(function ensureStableUserData() {
+  let appData = '';
+  try { appData = app.getPath('appData'); } catch (e) { return; }
+  if (!appData) return;
+  const legacyDir = path.join(appData, 'node-yml-config-tool');
+  const renamedDir = path.join(appData, 'Clash YML 配置工具');
+  const hasStorage = (dir) => {
+    try { return fs.existsSync(path.join(dir, 'Local Storage', 'leveldb')); } catch (e) { return false; }
+  };
+  let userDataDir = legacyDir;
+  if (!hasStorage(legacyDir) && hasStorage(renamedDir)) {
+    try {
+      fs.mkdirSync(legacyDir, { recursive: true });
+      fs.cpSync(renamedDir, legacyDir, { recursive: true });
+    } catch (e) {
+      // 复制失败时退回使用 1.1.0 的目录，至少不丢当前数据
+      userDataDir = renamedDir;
+    }
+  }
+  app.setName('Clash YML 配置工具');
+  app.setPath('userData', userDataDir);
+})();
 if (process.platform === 'win32') app.setAppUserModelId('com.nodeyml.configtool');
 
 // 页面「解析订阅」拉取订阅链接用：主进程发请求不受浏览器跨域限制，也能带 User-Agent

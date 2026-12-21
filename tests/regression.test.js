@@ -1022,6 +1022,40 @@ test('19.2 源与节点同步：预览删除节点、编辑保留来源、删除
 });
 
 // ---------------------------------------------------------------------------
+// 20) 升级数据目录稳定性（1.0.0 → 1.1.0 数据"丢失"回归）
+// ---------------------------------------------------------------------------
+test('20.1 桌面端 userData 固定回旧目录 node-yml-config-tool，并兼容 1.1.0 新目录数据', function () {
+  var root = path.join(__dirname, '..');
+  var main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  assert.ok(main.indexOf("'node-yml-config-tool'") !== -1, '应使用旧版本固定目录名 node-yml-config-tool');
+  assert.ok(main.indexOf("'Clash YML 配置工具'") !== -1, '应识别 1.1.0 误创建的新目录');
+  assert.ok(main.indexOf('fs.cpSync(renamedDir, legacyDir') !== -1, '旧目录无数据时应从新目录复制迁移');
+  assert.ok(main.indexOf("fs.existsSync(path.join(dir, 'Local Storage', 'leveldb'))") !== -1, '应按 Local Storage/leveldb 判断目录是否有数据');
+  assert.ok(main.indexOf("app.setPath('userData', userDataDir)") !== -1, '必须显式设置 userData 为稳定目录');
+  // app.setPath 必须在 app.setName 之后，避免 setName 的默认目录覆盖显式路径
+  assert.ok(main.indexOf('app.setName(') < main.indexOf("app.setPath('userData'"), 'setName 应先于 setPath(userData)');
+  // 旧数据（v1.0.0 状态结构）能被当前 loadStateFromStorage 正常读取并迁移
+  var legacy = {
+    nodes: [{ id: 'n1', groupName: ' 全部节点', location: '美国', server: '203.0.113.10', port: 443, type: 'vless', details: { uuid: 'u', tls: true, sni: 'legacy.example.com', network: 'tcp' } }],
+    groups: [], subscriptions: [], rules: null,
+    settings: { dnsScheme: 'bettbox', hostsOptimize: true }
+  };
+  var oldStore = {};
+  var io = {
+    getItem: function (k) { return Object.prototype.hasOwnProperty.call(oldStore, k) ? oldStore[k] : null; },
+    setItem: function (k, v) { oldStore[k] = String(v); },
+    removeItem: function (k) { delete oldStore[k]; }
+  };
+  oldStore['node-yml-config-tool-state-v1'] = JSON.stringify(legacy);
+  var r = Core.loadStateFromStorage(io, 'node-yml-config-tool-state-v1');
+  assert.ok(r && !r.issue && r.state && Array.isArray(r.state.nodes) && r.state.nodes.length === 1, '旧版状态应可加载且不触发损坏备份');
+  Core.normalizeDetails(r.state.nodes[0].details);
+  assert.strictEqual(r.state.nodes[0].details.servername, 'legacy.example.com', '旧 sni 字段应迁移为 servername');
+  var emptyDefault = Core.parseStoredState('').state;
+  assert.ok(Array.isArray(emptyDefault.rules) && emptyDefault.rules.length > 0, '空状态应带默认规则');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
