@@ -1337,7 +1337,7 @@
       if (r.type === 'MATCH') seenMatch = true;
       // 所有规则（含默认内置规则）都可自由调整：名称、应用标签、目标策略组、顺序与删除
       var nameHtml = '<input class="rule-name rule-name-input" data-idx="' + i + '" value="' + esc(info.name) + '" style="width:' + ruleFieldWidth(info.name, 6, 30) + '" aria-label="' + esc(t('规则名称（可选）')) + '" maxlength="40">';
-      var tagHtml = '<input class="rule-tag rule-tag-input tone-' + ruleTagTone(info.tag) + '" data-idx="' + i + '" value="' + esc(info.tag) + '" style="width:' + ruleFieldWidth(info.tag, 6, 20) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">';
+      var tagHtml = '<input class="rule-tag rule-tag-input tone-' + ruleTagTone(info.tag) + '" data-idx="' + i + '" value="' + esc(info.tag) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">';
       var targetCtl = '<span class="rule-target-tag tone-' + ruleTargetTone(r.target) + '"><select class="rule-target-sel" data-idx="' + i + '" aria-label="' + esc(t('目标策略组')) + '">' + opts + '</select></span>';
       var orderCtl = '<input class="rule-order-input" data-idx="' + i + '" type="number" inputmode="numeric" min="1" max="' + total + '" step="1" value="' + (i + 1) + '" aria-label="' + esc(t('顺序')) + '" title="' + esc(t('输入顺序号后按回车快速调整（1 在最前）')) + '">';
       var orderBtns = '<span class="rule-order-btns">' +
