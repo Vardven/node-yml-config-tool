@@ -11,7 +11,7 @@
 | **Android** | Capacitor 打包的 APK（正式签名、可覆盖升级，含通用包与分架构包） |
 | **macOS** | Electron 打包的 DMG（Apple Silicon、Intel x64，未签名） |
 
-当前版本：**v1.0.0**（整合此前全部 `1.0.x` 迭代的统一正式基线，详见 [CHANGELOG.md](CHANGELOG.md)）。
+当前版本：**v1.1.1**（在 v1.1.0 基础上的集中修复版本：恢复 1.0.0→1.1.0 升级后旧数据、订阅检测与任意格式导入、分流规则页改版、桌面端节点出口实测等，详见 [CHANGELOG.md](CHANGELOG.md) 与 [v1.1.1 发布说明](docs/release-notes-v1.1.1.md)）。
 
 ---
 
@@ -192,7 +192,7 @@ main                 受保护的主线，始终保持可发布状态
 5. 发布说明（Release Notes）写清新增功能、修复项、升级注意事项与版本控制说明；
 6. 常规改动的发布节奏与批量方式由维护者确认，避免逐条小改动频繁发版。
 
-版本历史记录见 [CHANGELOG.md](CHANGELOG.md)；1.0.0 发布说明见 [docs/release-notes-v1.0.0.md](docs/release-notes-v1.0.0.md)。
+版本历史记录见 [CHANGELOG.md](CHANGELOG.md)；各版本发布说明见 [docs/release-notes-v1.1.1.md](docs/release-notes-v1.1.1.md)、[docs/release-notes-v1.1.0.md](docs/release-notes-v1.1.0.md)、[docs/release-notes-v1.0.0.md](docs/release-notes-v1.0.0.md)。
 
 ---
 
@@ -247,10 +247,11 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（54 项，含界面 / 桌面 / 移动端校验）
+│   └── regression.test.js      # 回归测试（68 项，含界面 / 桌面 / 移动端校验）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
-│   ├── release-notes-v1.0.1.md # 下一版本修复说明（待发布）
+│   ├── release-notes-v1.1.0.md # 1.1.0 发布说明
+│   ├── release-notes-v1.1.1.md # 1.1.1 发布说明
 │   └── screenshots/            # 截图（演示数据）
 ├── .github/workflows/          # Windows / macOS / Android 云端构建发布
 ├── capacitor.config.json

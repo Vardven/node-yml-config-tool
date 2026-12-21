@@ -4,7 +4,7 @@
 
 > **版本整合说明**：自 `1.0.0` 起，此前 `1.0.x` 的逐项迭代版本统一整合为 `1.0.0` 正式基线，旧版本号与历史发布不再单独维护；后续所有变更均通过分支 + Pull Request 审计后合并，并只在发布时打新标签。
 
-## [Unreleased] — 2026-12-21
+## [1.1.1] — 2026-12-21
 
 ### 规则卡片应用标签列对齐
 
@@ -178,3 +178,5 @@
 [1.0.0]: https://github.com/Vardven/node-yml-config-tool/releases/tag/v1.0.0
 
 [1.1.0]: https://github.com/Vardven/node-yml-config-tool/releases/tag/v1.1.0
+
+[1.1.1]: https://github.com/Vardven/node-yml-config-tool/releases/tag/v1.1.1
