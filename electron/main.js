@@ -3,6 +3,8 @@ const { app, BrowserWindow, Menu, shell, ipcMain, net, screen } = require('elect
 const path = require('path');
 const fs = require('fs');
 const { normalizeDigest, verifyFileDigest } = require('./update-verify');
+const Core = require('../www/js/core.js');
+const exitProbe = require('./exit-probe.js');
 
 // 旧版本（≤ 1.0.0）的 userData 目录按 package name 名为 node-yml-config-tool；
 // 1.1.0 增加 app.setName('Clash YML 配置工具') 后目录变成「Clash YML 配置工具」，
@@ -32,6 +34,41 @@ const { normalizeDigest, verifyFileDigest } = require('./update-verify');
 })();
 if (process.platform === 'win32') app.setAppUserModelId('com.nodeyml.configtool');
 
+// 节点出口实测：用本机 Clash/mihomo 内核临时加载该节点，实际访问 IP 归属地接口，
+// 解决 Cloudflare 前置（WARP / 中转）节点仅凭域名解析无法判断真实出口国家的问题。
+function sanitizeProbeNode(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const type = String(raw.type || '').toLowerCase();
+  const server = String(raw.server || '').trim();
+  const port = Number(raw.port);
+  if (['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'anytls'].indexOf(type) === -1) return null;
+  if (!server || !(port > 0 && port <= 65535)) return null;
+  const details = {};
+  const d = raw.details && typeof raw.details === 'object' ? raw.details : {};
+  Object.keys(d).forEach(function (k) {
+    const v = d[k];
+    if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ||
+      (Array.isArray(v) && v.every(function (x) { return typeof x === 'string' || typeof x === 'number'; }))) {
+      details[k] = v;
+    }
+  });
+  return {
+    groupName: String(raw.groupName || 'PROBE').slice(0, 80),
+    location: String(raw.location || '').slice(0, 80),
+    type: type, server: server, port: port, details: details
+  };
+}
+ipcMain.handle('probe-exit', async (event, raw) => {
+  try {
+    const node = sanitizeProbeNode(raw);
+    if (!node) return { ok: false, code: 'BAD_NODE', error: '节点信息不完整' };
+    const nodeName = Core.buildNodeName(node);
+    const nodeYaml = Core.nodeYaml(node);
+    return await exitProbe.probeExit({ nodeYaml: nodeYaml, nodeName: nodeName });
+  } catch (e) {
+    return { ok: false, code: 'PROBE_FAIL', error: (e && e.message) || String(e) };
+  }
+});
 // 页面「解析订阅 / 检测订阅」拉取订阅链接用：主进程发请求不受浏览器跨域限制。
 // 先按传入 UA 拉取；失败时依次换 Clash / v2rayN UA 重试（部分订阅站屏蔽 clash.meta 或按 UA 返回不同格式）。
 ipcMain.handle('fetch-text', async (event, url, headers) => {

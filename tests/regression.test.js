@@ -1268,6 +1268,101 @@ test('24.1 地区/直连分组使用本地国旗 SVG，不依赖系统 emoji 字
 });
 
 // ---------------------------------------------------------------------------
+// 25) 桌面端出口实测：Cloudflare 前置节点（WARP / 中转）通过本机内核走一遍节点定位真实国家
+// ---------------------------------------------------------------------------
+test('25.1 出口实测模块：内核探测、最小配置自包含与仅本机监听', function () {
+  var root = path.join(__dirname, '..');
+  var probe = require(path.join(root, 'electron', 'exit-probe.js'));
+  var fakeCore = path.join(root, 'electron', 'exit-probe.js');
+  assert.strictEqual(probe.findCore({ env: { MIHOMO_BIN: fakeCore, PATH: '' }, platform: 'win32', resourcesPath: '' }), fakeCore, 'MIHOMO_BIN 环境变量优先');
+  var yaml = '  - name: "组|日本|a.com|443"\n    type: trojan\n    server: a.com\n    port: 443\n    password: p';
+  var cfg = probe.buildConfig(18080, yaml, '组|日本|a.com|443');
+  assert.ok(/^mixed-port: 18080$/m.test(cfg), '随机本地端口');
+  assert.ok(/^allow-lan: false$/m.test(cfg) && /^bind-address: 127\.0\.0\.1$/m.test(cfg), '只监听本机');
+  assert.ok(cfg.indexOf('proxies:\n' + yaml) !== -1, '嵌入待测节点 YAML');
+  assert.ok(cfg.indexOf('- "组|日本|a.com|443"') !== -1 && cfg.indexOf('- MATCH,PROBE-OUT') !== -1, '固定 MATCH 到 PROBE-OUT 组');
+  assert.ok(cfg.indexOf('PROBE-OUT') !== -1 && cfg.indexOf('mode: rule') !== -1, '规则模式走待测节点');
+});
+(function exitProbeCheck() {
+  var root = path.join(__dirname, '..');
+  var bin = process.env.MIHOMO_BIN || 'E:\\Program Files\\Clash Verge\\verge-mihomo.exe';
+  if (!fs.existsSync(bin)) {
+    try { bin = require(path.join(root, 'electron', 'exit-probe.js')).findCore(); } catch (e) { bin = ''; }
+  }
+  if (!bin || !fs.existsSync(bin)) { console.log('SKIP  25.2 未找到 mihomo 内核，跳过出口实测集成校验'); return; }
+  test('25.2 出口实测集成：本地假出口 + 真实内核，返回真实出口 IP 与国家', function () {
+    var probePath = path.join(root, 'electron', 'exit-probe.js');
+    var script = [
+      "const net = require('net');",
+      "const probe = require(" + JSON.stringify(probePath) + ");",
+      "function fakeSocks() {",
+      "  return new Promise((resolve, reject) => {",
+      "    const srv = net.createServer((sock) => {",
+      "      let stage = 0; let buf = Buffer.alloc(0);",
+      "      sock.on('data', (d) => {",
+      "        buf = Buffer.concat([buf, d]);",
+      "        if (stage === 0) { if (buf.length < 2) return; const n = buf[1]; if (buf.length < 2 + n) return; buf = buf.slice(2 + n); sock.write(Buffer.from([5, 0])); stage = 1; }",
+      "        if (stage === 1) { if (buf.length < 5) return; const atyp = buf[3]; let need = 0;",
+      "          if (atyp === 1) need = 10; else if (atyp === 3) { if (buf.length < 5) return; need = 4 + 1 + buf[4] + 2; } else if (atyp === 4) need = 22;",
+      "          if (buf.length < need) return; buf = buf.slice(need); sock.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); stage = 2; }",
+      "        if (stage === 2) { if (buf.toString('utf8').indexOf('\\r\\n\\r\\n') === -1) return; stage = 3;",
+      "          const body = JSON.stringify({ status: 'success', country: 'Japan', countryCode: 'JP', city: 'Narita', query: '104.28.157.39' });",
+      "          sock.write('HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + Buffer.byteLength(body) + '\\r\\nConnection: close\\r\\n\\r\\n' + body, () => sock.end()); }",
+      "      });",
+      "      sock.on('error', () => {});",
+      "    });",
+      "    srv.on('error', reject);",
+      "    srv.listen(0, '127.0.0.1', () => resolve({ port: srv.address().port, close: () => srv.close() }));",
+      "  });",
+      "}",
+      "(async () => {",
+      "  const fake = await fakeSocks();",
+      "  const name = 'FAKE|未知|127.0.0.1|' + fake.port;",
+      "  const yaml = '  - name: ' + JSON.stringify(name) + '\\n    type: socks5\\n    server: 127.0.0.1\\n    port: ' + fake.port + '\\n    udp: false';",
+      "  const r = await probe.probeExit({ corePath: " + JSON.stringify(bin) + ", nodeYaml: yaml, nodeName: name, timeoutMs: 12000 });",
+      "  console.log('PROBE_RESULT ' + JSON.stringify(r));",
+      "  fake.close();",
+      "  process.exit(r && r.ok && r.countryCode === 'JP' && r.ip === '104.28.157.39' && r.city === 'Narita' ? 0 : 2);",
+      "})().catch((e) => { console.log('PROBE_ERR ' + (e && e.stack || e)); process.exit(3); });"
+    ].join('\n');
+    var r = cp.spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 25000 });
+    var out = (r.stdout || '') + (r.stderr || '');
+    assert.strictEqual(r.status, 0, '出口实测集成失败:\n' + out);
+    assert.ok(out.indexOf('"countryCode":"JP"') !== -1 && out.indexOf('"ip":"104.28.157.39"') !== -1, '应返回真实出口 IP 与日本:\n' + out);
+  });
+})();
+test('25.3 桌面端出口实测接线：主进程 IPC / preload / 前端定位与多语言文案', function () {
+  var root = path.join(__dirname, '..');
+  var mainSrc = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  var preloadSrc = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  assert.ok(mainSrc.indexOf("require('./exit-probe.js')") !== -1 && mainSrc.indexOf("ipcMain.handle('probe-exit'") !== -1, '主进程应注册 probe-exit IPC');
+  assert.ok(mainSrc.indexOf('function sanitizeProbeNode') !== -1 && mainSrc.indexOf('Core.nodeYaml(node)') !== -1 && mainSrc.indexOf('Core.buildNodeName(node)') !== -1, '主进程应校验节点并用核心生成 YAML/节点名');
+  assert.ok(preloadSrc.indexOf('exposeInMainWorld(\'nativeProbeExit\'') !== -1 && preloadSrc.indexOf("ipcRenderer.invoke('probe-exit', node)") !== -1, 'preload 应暴露 nativeProbeExit');
+  assert.ok(appSrc.indexOf('function probeExitViaCore') !== -1 && appSrc.indexOf('window.nativeProbeExit(payload)') !== -1, '前端应调用 nativeProbeExit');
+  assert.ok(appSrc.indexOf('Core.countryNameByCode(r.countryCode)') !== -1, '出口国家代码应转换为中文地区名');
+  assert.ok(appSrc.indexOf('function locateTargets') !== -1 && appSrc.indexOf('if (!window.nativeProbeExit)') !== -1, '应保留网页端/移动端无内核时的原有行为');
+  var detect1 = appSrc.indexOf('function detectSourceCountries');
+  var detect1End = appSrc.indexOf('// 导入源', detect1);
+  assert.ok(appSrc.slice(detect1, detect1End).indexOf('locateTargets(targets,') !== -1, '粘贴源国家检测应走统一 locateTargets');
+  var detect2 = appSrc.indexOf('function detectCountries(btn)');
+  var detect2End = appSrc.indexOf("$('parse-sub-btn').addEventListener", detect2);
+  assert.ok(appSrc.slice(detect2, detect2End).indexOf('locateTargets(targets,') !== -1, '候选节点一键检测国家应走统一 locateTargets');
+  assert.strictEqual(Core.countryNameByCode('JP'), '日本');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  var keys = ['未知错误', '出口实测失败：{0}', '未找到本机 Clash / mihomo 内核，无法实测 CDN 节点出口（可用环境变量 MIHOMO_BIN 指定内核路径）'];
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    keys.forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k, 'X'), k, lang + ' 缺少翻译：' + k);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
