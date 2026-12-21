@@ -32,11 +32,30 @@ const { normalizeDigest, verifyFileDigest } = require('./update-verify');
 })();
 if (process.platform === 'win32') app.setAppUserModelId('com.nodeyml.configtool');
 
-// 页面「解析订阅」拉取订阅链接用：主进程发请求不受浏览器跨域限制，也能带 User-Agent
+// 页面「解析订阅 / 检测订阅」拉取订阅链接用：主进程发请求不受浏览器跨域限制。
+// 先按传入 UA 拉取；失败时依次换 Clash / v2rayN UA 重试（部分订阅站屏蔽 clash.meta 或按 UA 返回不同格式）。
 ipcMain.handle('fetch-text', async (event, url, headers) => {
-  const res = await net.fetch(url, { headers: headers || {} });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return await res.text();
+  const baseHeaders = Object.assign({}, headers || {});
+  const given = baseHeaders['User-Agent'] || baseHeaders['user-agent'];
+  delete baseHeaders['User-Agent'];
+  delete baseHeaders['user-agent'];
+  const uas = [];
+  if (given) uas.push(given);
+  ['Clash/1.18.0', 'v2rayN/6.0'].forEach(function (ua) { if (uas.indexOf(ua) === -1) uas.push(ua); });
+  uas.push('');
+  let lastErr = null;
+  for (const ua of uas) {
+    try {
+      const h = Object.assign({}, baseHeaders);
+      if (ua) h['User-Agent'] = ua;
+      const res = await net.fetch(String(url), { headers: h });
+      if (res.ok) return await res.text();
+      lastErr = new Error('HTTP ' + res.status);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('fetch failed');
 });
 
 // ---------------------------------------------------------------------------

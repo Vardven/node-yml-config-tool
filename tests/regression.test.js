@@ -1084,6 +1084,79 @@ test('21.1 粘贴源卡片提供分组选择与检测国家，切换分组同步
 });
 
 // ---------------------------------------------------------------------------
+// 22) 订阅拉取修复：Worker 代理 / Clash UA / 各种格式订阅直接导入为本地节点
+// ---------------------------------------------------------------------------
+test('22.1 Worker /api/fetch-sub：同源校验、内网地址拦截、UA 重试与响应限制', function () {
+  var root = path.join(__dirname, '..');
+  var workerUrl = require('url').pathToFileURL(path.join(root, 'worker', 'index.mjs')).href;
+  var script = [
+    'import worker from ' + JSON.stringify(workerUrl) + ';',
+    'const calls = [];',
+    'globalThis.fetch = async (u, o) => {',
+    '  const url = String(u); const ua = (o && o.headers && o.headers["User-Agent"]) || "";',
+    '  calls.push({ url, ua });',
+    '  if (url.indexOf("needs-v2") !== -1) return new Response(ua.indexOf("Clash") === 0 ? "forbidden" : "vmess://ok", { status: ua.indexOf("Clash") === 0 ? 403 : 200 });',
+    '  if (url.indexOf("down") !== -1) throw new Error("boom");',
+    '  return new Response("vless://ok", { status: 200, headers: { "Content-Type": "text/plain" } });',
+    '};',
+    'const H = { "X-Requested-With": "node-yml-config-tool" };',
+    'const mk = (u, opt) => new Request(u, opt || {});',
+    'const base = "https://site.test/api/fetch-sub?url=";',
+    'let r = await worker.fetch(mk(base + encodeURIComponent("https://sub.example.com/a")));',
+    'if (r.status !== 403) throw new Error("missing header should 403, got " + r.status);',
+    'r = await worker.fetch(mk(base + encodeURIComponent("https://sub.example.com/a"), { headers: Object.assign({ Origin: "https://evil.test" }, H) }));',
+    'if (r.status !== 403) throw new Error("cross origin should 403, got " + r.status);',
+    'r = await worker.fetch(mk(base + encodeURIComponent("http://127.0.0.1/sub"), { headers: H }));',
+    'if (r.status !== 400) throw new Error("private host should 400, got " + r.status);',
+    'r = await worker.fetch(mk(base + encodeURIComponent("http://localhost/sub"), { headers: H }));',
+    'if (r.status !== 400) throw new Error("localhost should 400, got " + r.status);',
+    'r = await worker.fetch(mk(base + encodeURIComponent("ftp://sub.example.com/a"), { headers: H }));',
+    'if (r.status !== 400) throw new Error("ftp should 400, got " + r.status);',
+    'r = await worker.fetch(mk(base + encodeURIComponent("https://sub.example.com/a"), { method: "POST", headers: H }));',
+    'if (r.status !== 405) throw new Error("POST should 405, got " + r.status);',
+    'calls.length = 0; r = await worker.fetch(mk(base + encodeURIComponent("https://sub.example.com/a"), { headers: H }));',
+    'if (r.status !== 200 || (await r.text()) !== "vless://ok") throw new Error("valid fetch failed");',
+    'if (calls[0].ua !== "Clash/1.18.0") throw new Error("should try Clash UA first, got " + calls[0].ua);',
+    'calls.length = 0; r = await worker.fetch(mk(base + encodeURIComponent("https://sub.example.com/needs-v2"), { headers: H }));',
+    'if (r.status !== 200 || (await r.text()) !== "vmess://ok") throw new Error("UA fallback failed");',
+    'if (calls.length < 2 || calls[1].ua !== "v2rayN/6.0") throw new Error("should retry with v2rayN UA, got " + JSON.stringify(calls));',
+    'r = await worker.fetch(mk(base + encodeURIComponent("https://sub.example.com/down"), { headers: H }));',
+    'if (r.status !== 502) throw new Error("downstream failure should 502, got " + r.status);',
+    'console.log("FETCHSUB_OK");'
+  ].join('\n');
+  var out = cp.execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.ok(out.indexOf('FETCHSUB_OK') !== -1, 'Worker fetch-sub 测试失败: ' + out);
+});
+test('22.2 订阅检测改为 Clash UA + Worker 代理，订阅源支持直接导入为本地节点', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  var worker = fs.readFileSync(path.join(root, 'worker', 'index.mjs'), 'utf8');
+  // 拉取逻辑：Clash UA 优先，网页走同源 Worker 代理并回退直连
+  assert.ok(appSrc.indexOf("var headers = { 'User-Agent': 'Clash/1.18.0' };") !== -1, '应使用 Clash UA 拉取订阅（避免被屏蔽且拿到 Clash 格式）');
+  assert.ok(appSrc.indexOf("'/api/fetch-sub?url=' + encodeURIComponent(url)") !== -1, '网页版应通过同源 Worker 代理拉取订阅');
+  assert.ok(appSrc.indexOf("'X-Requested-With': 'node-yml-config-tool'") !== -1, '代理请求应带校验头');
+  assert.ok(appSrc.indexOf('浏览器跨域限制，请部署到 Cloudflare Workers 或使用桌面端') !== -1, '跨域失败应有明确提示');
+  assert.ok(worker.indexOf("url.pathname === '/api/fetch-sub'") !== -1 && worker.indexOf('function isPrivateHost') !== -1, 'Worker 应提供 /api/fetch-sub 并拦截内网地址');
+  assert.ok(main.indexOf("'Clash/1.18.0', 'v2rayN/6.0'") !== -1 && main.indexOf("const res = await net.fetch(String(url), { headers: h });") !== -1, '桌面端拉取应支持 UA 重试');
+  // 订阅源直接导入为本地节点
+  assert.ok(appSrc.indexOf('function importSubscriptionNodes') !== -1 && appSrc.indexOf('data-sact="importnodes"') !== -1, '订阅源应有「导入为本地节点」');
+  assert.ok(appSrc.indexOf('src.converted = true;') !== -1 && appSrc.indexOf("if (src.converted && src.convertedUrl === url)") !== -1, '导入后应标记转换并跳过 proxy-provider 导出');
+  assert.ok(appSrc.indexOf("var fmt = Core.decodeSubContent(content).yaml ? 'clash' : 'links';") !== -1, '应识别 Clash 配置与链接列表（v2rayN）格式');
+  assert.ok(appSrc.indexOf('originSubUrl: url') !== -1, '导入节点应记录订阅来源地址');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    ['导入为本地节点', '重新导入节点', '链接列表（v2rayN 等）', 'Clash 配置', '已导入为本地节点', '支持 Clash 配置、Base64、v2rayN 与链接列表订阅，解析后转为本地节点', '浏览器跨域限制，请部署到 Cloudflare Workers 或使用桌面端（{0}）'].forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

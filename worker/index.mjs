@@ -75,6 +75,61 @@ function doStub(env, id) {
   return env.SUB_DO.get(env.SUB_DO.idFromName('sub:' + id));
 }
 
+// GET /api/fetch-sub?url=<订阅链接>：同源 Worker 代理拉取订阅内容。
+// 网页版浏览器直接 fetch 订阅会被 CORS 拦截、且不能自定义 UA（部分订阅站屏蔽 clash.meta / 仅按 UA 返回格式）；
+// 这里由 Worker 代拉（仅 http/https、拒绝内网/本地地址、限 5MB / 15s、仅接受带自定义头 X-Requested-With 的页面调用）。
+const SUB_FETCH_HEADER = 'node-yml-config-tool';
+const SUB_FETCH_MAX_BYTES = 5 * 1024 * 1024;
+const SUB_FETCH_TIMEOUT_MS = 15000;
+
+function isPrivateHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  return false;
+}
+
+async function handleFetchSub(request, url) {
+  const noStore = { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' };
+  if (request.method !== 'GET') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET', ...noStore } });
+  if (request.headers.get('X-Requested-With') !== SUB_FETCH_HEADER) return new Response('Forbidden', { status: 403, headers: noStore });
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers: noStore });
+  const target = url.searchParams.get('url') || '';
+  let parsed;
+  try { parsed = new URL(target); } catch (e) { return new Response('Invalid url', { status: 400, headers: noStore }); }
+  if (!/^https?:$/.test(parsed.protocol) || isPrivateHost(parsed.hostname)) return new Response('Invalid url', { status: 400, headers: noStore });
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SUB_FETCH_TIMEOUT_MS);
+  try {
+    let upstream = null;
+    let lastErr = '';
+    const attempts = [{ 'User-Agent': 'Clash/1.18.0', Accept: '*/*' }, { 'User-Agent': 'v2rayN/6.0', Accept: '*/*' }, { Accept: '*/*' }];
+    for (const headers of attempts) {
+      try {
+        upstream = await fetch(parsed.toString(), { headers, redirect: 'follow', signal: ctrl.signal });
+        if (upstream.ok) break;
+        lastErr = 'HTTP ' + upstream.status;
+      } catch (e) {
+        lastErr = String((e && e.message) || e);
+        upstream = null;
+      }
+    }
+    if (!upstream || !upstream.ok) return new Response('Upstream fetch failed: ' + lastErr, { status: 502, headers: noStore });
+    const len = Number(upstream.headers.get('content-length') || 0);
+    if (len > SUB_FETCH_MAX_BYTES) return new Response('Upstream response too large', { status: 413, headers: noStore });
+    const buf = await upstream.arrayBuffer();
+    if (buf.byteLength > SUB_FETCH_MAX_BYTES) return new Response('Upstream response too large', { status: 413, headers: noStore });
+    return new Response(new TextDecoder().decode(buf), { status: 200, headers: noStore });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleCreateShort(request, env) {
   if (!env || !env.SUB_DO) return json({ error: 'short link storage unavailable' }, 503);
   // 页面同源 POST 才允许写入，拒绝其它网站跨站滥用存储
@@ -175,6 +230,7 @@ export default {
         });
       }
     }
+    if (url.pathname === '/api/fetch-sub') return await handleFetchSub(request, url);
     if (url.pathname.indexOf('/s/') === 0) return await handleShort(request, env, url);
     return new Response('Not Found', { status: 404 });
   }
