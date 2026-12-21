@@ -1427,41 +1427,85 @@ test('26.3 分流规则页界面：名称/标签/规则/顺序展示、顺序快
   var rEnd = appSrc.indexOf('function syncRuleType()', rStart);
   var render = appSrc.slice(rStart, rEnd);
   assert.ok(render.indexOf('Core.ruleDisplayInfo(r)') !== -1, '渲染应使用 ruleDisplayInfo');
-  assert.ok(render.indexOf('rule-title') !== -1 && render.indexOf('rule-tag-badge') !== -1, '内置规则应显示名称与标签徽章');
-  assert.ok(render.indexOf('rule-tag-input') !== -1 && render.indexOf('rule-name-input') !== -1, '自定义规则应可编辑名称与应用标签');
-  assert.ok(render.indexOf('type="number"') !== -1 && render.indexOf('rule-order-input') !== -1 && render.indexOf('rule-order-static') !== -1, '应显示顺序号输入框 / 固定序号');
+  assert.ok(render.indexOf('rule-name-input') !== -1 && render.indexOf('rule-tag-input') !== -1, '所有规则（含默认规则）名称与应用标签都应可编辑');
+  assert.ok(render.indexOf('type="number"') !== -1 && render.indexOf('rule-order-input') !== -1, '所有规则都应显示可编辑顺序号');
   assert.ok(render.indexOf('data-ract="up"') !== -1 && render.indexOf('data-ract="down"') !== -1 && render.indexOf('rule-order-btns') !== -1, '应提供快捷上移/下移按钮');
-  assert.ok(render.indexOf('rule-target-pill') !== -1 && render.indexOf('rule-target-sel') !== -1, '应清晰展示目标分组');
-  assert.ok(render.indexOf('after-match') !== -1, 'MATCH 之后的规则应有醒目标记');
+  assert.ok(render.indexOf('rule-target-sel') !== -1 && render.indexOf('data-ract="del"') !== -1, '所有规则都应可改目标并可删除');
+  assert.ok(render.indexOf('rule-default-badge') !== -1 && render.indexOf('after-match') !== -1, '默认规则保留标识且 MATCH 之后规则高亮');
+  assert.ok(render.indexOf('rule-order-static') === -1 && render.indexOf('rule-target-pill') === -1, '不应再有锁定样式的固定序号/静默目标');
+  assert.strictEqual(render.indexOf("var orderBtns = r.builtin ? '' :"), -1, '默认规则不应跳过排序按钮');
+  assert.strictEqual(render.indexOf("var delBtn = r.builtin ? '' :"), -1, '默认规则不应跳过删除按钮');
   // 事件接线
   var evStart = appSrc.indexOf("$('rule-list').addEventListener('change'", rEnd);
   var evEnd = appSrc.indexOf("$('reset-rules-btn')", evStart);
   var events = appSrc.slice(evStart, evEnd);
   assert.ok(events.indexOf('rule-order-input') !== -1 && events.indexOf('Core.moveRule(state.rules, from, want - 1)') !== -1, '顺序号 change 应调用 moveRule');
   assert.ok(events.indexOf('rule-tag-input') !== -1 && events.indexOf('state.rules[idx].tag = el.value.trim()') !== -1, '标签输入应保存到规则');
+  assert.ok(events.indexOf('state.rules[idx].name = el.value.trim()') !== -1, '名称输入应保存到规则');
   assert.ok(/Core\.moveRule\(state\.rules, i, i - 1\)/.test(events) && /Core\.moveRule\(state\.rules, i, i \+ 1\)/.test(events), '上下移应走 moveRule');
   assert.ok(events.indexOf('var insIdx = Core.customRuleInsertIndex(state.rules);') !== -1 && events.indexOf('state.rules.splice(insIdx, 0, newRule)') !== -1, '添加规则应插到局域网规则之后');
   assert.ok(events.indexOf("tag: $('rule-tag') ? $('rule-tag').value.trim() : ''") !== -1, '新规则应保存应用标签');
   // HTML / CSS
   assert.ok(htmlSrc.indexOf('id="rule-tag"') !== -1 && htmlSrc.indexOf('应用标签（可选）') !== -1, '添加规则表单应有应用标签输入');
-  assert.ok(htmlSrc.indexOf('新规则默认插在局域网规则之后') !== -1, '提示文案应说明默认插入位置');
-  ['.rule-info', '.rule-title', '.rule-tag-badge', '.rule-tag-input', '.rule-order-input', '.rule-order-btns', '.rule-order-static', '.rule-target-pill', '.rule-item.after-match'].forEach(function (sel) {
+  assert.ok(htmlSrc.indexOf('新添加的规则默认插在局域网规则之后') !== -1, '提示文案应说明默认插入位置');
+  ['.rule-info', '.rule-name', '.rule-tag-input', '.rule-order-input', '.rule-order-btns', '.rule-target-sel', '.rule-default-badge', '.rule-item.builtin-rule', '.rule-item.after-match'].forEach(function (sel) {
     assert.ok(cssSrc.indexOf(sel) !== -1, '缺少样式：' + sel);
   });
+  assert.strictEqual(cssSrc.indexOf('.rule-item.locked'), -1, '不应保留锁定样式');
+  assert.strictEqual(cssSrc.indexOf('.rule-order-static'), -1, '不应保留固定序号样式');
   // 六种语言翻译
   var vm = require('vm');
   var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
   var keys = ['应用标签', '应用标签（可选）', '如 支付平台 / 新闻资讯', '如 Stripe（仅写入注释，方便辨认）',
-    '输入顺序号后按回车快速调整（1 在最前）', '默认规则顺序固定',
-    '带「默认」标记的规则完全锁定（目标与顺序不可改、不能删除）；自己添加的规则可删除，并用「顺序」数字框或 ↑↓ 快速调整位置（新规则默认插在局域网规则之后）。规则按从上到下匹配，MATCH 是兜底规则，导出时会自动忽略排在它之后的规则。'];
+    '输入顺序号后按回车快速调整（1 在最前）', '内置默认规则，可自由调整',
+    '所有规则都可自由调整：「默认」标记表示出厂内置规则，名称、应用标签、目标策略组可直接修改，也能删除或用「顺序」数字框 / ↑↓ 调整位置（新添加的规则默认插在局域网规则之后）；点「恢复默认规则」可还原内置规则。规则按从上到下匹配，MATCH 是兜底规则，导出时会自动忽略排在它之后的规则。'];
   ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
     ctx.window.i18nSetLang(lang);
     keys.forEach(function (k) {
       assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k.slice(0, 24));
     });
   });
+});
+
+// ---------------------------------------------------------------------------
+// 28) 默认规则不再完全锁定：可改目标/名称/标签/顺序/删除，加载时保留用户调整
+// ---------------------------------------------------------------------------
+test('28.1 默认规则不再强制锁定：加载不覆盖修改、不补回删除，恢复默认仍可用', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var rules = Core.defaultRules('full');
+  rules[0].target = '直连';
+  rules[0].name = '我的局域网';
+  rules[0].tag = '自用';
+  var cat = rules.splice(2, 1)[0];
+  rules.splice(5, 0, cat);
+  var gi = rules.findIndex(function (r) { return r.payload === 'games_cn'; });
+  rules.splice(gi, 1);
+  var catIdx = rules.indexOf(cat);
+  var out = Core.markBuiltinRules(rules, 'full');
+  assert.strictEqual(out.length, rules.length, '加载不应补回被删除的默认规则');
+  assert.ok(!out.some(function (r) { return r.payload === 'games_cn'; }), '被删除的默认规则不应恢复');
+  assert.strictEqual(out[0].target, '直连', '修改过的目标应保留');
+  assert.strictEqual(out[0].name, '我的局域网', '修改过的名称应保留');
+  assert.strictEqual(out[0].tag, '自用', '修改过的标签应保留');
+  assert.strictEqual(out[0].builtin, true, '修改后的默认规则仍视为内置规则');
+  assert.strictEqual(out[catIdx], cat, '调整后的顺序应保留');
+  // 旧数据没有 builtin 标记时补标；自定义规则不会被误标
+  var legacy = [{ type: 'RULE-SET', payload: 'private' }, { type: 'DOMAIN-SUFFIX', payload: 'cexpm.com' }, { type: 'MATCH', payload: '' }];
+  var marked = Core.markBuiltinRules(legacy, 'full');
+  assert.strictEqual(marked[0].builtin, true);
+  assert.strictEqual(marked[1].builtin, false);
+  assert.strictEqual(marked[2].builtin, true);
+  // 加载迁移不再强制对齐默认规则、不补回删除
+  assert.ok(appSrc.indexOf('Core.markBuiltinRules(s.rules, s.settings.template)') !== -1, '加载应调用 markBuiltinRules');
+  assert.strictEqual(appSrc.indexOf('defQueue'), -1, '旧强制对齐逻辑应移除');
+  assert.strictEqual(appSrc.indexOf('内置（默认）规则完全锁定'), -1, '不应再有完全锁定注释');
+  // 恢复默认规则仍能完整重建 39 条
+  var reset = Core.defaultRules('full');
+  assert.strictEqual(reset.length, 39);
+  assert.strictEqual(reset[0].target, 'DIRECT');
 });
 
 // ---------------------------------------------------------------------------
