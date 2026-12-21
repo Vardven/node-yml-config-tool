@@ -1331,21 +1331,45 @@
     var targets = Core.ruleTargets(state);
     var box = $('rule-list');
     if (!box) return;
+    var total = state.rules.length;
+    var seenMatch = false;
     box.innerHTML = state.rules.map(function (r, i) {
       var opts = targets.map(function (tg) {
         return '<option value="' + esc(tg) + '"' + (tg === r.target ? ' selected' : '') + '>' + esc(tg) + '</option>';
       }).join('');
-      var nameInput = r.builtin ? '' :
-        '<input class="rule-name rule-name-input" data-idx="' + i + '" value="' + esc(r.name || '') + '" placeholder="' + esc(t('规则名称（可选）')) + '" aria-label="' + esc(t('规则名称（可选）')) + '">';
-      var side = r.builtin
-        ? '<span class="badge">' + esc(t('默认')) + '</span><span class="rule-target-text">' + esc(r.target) + '</span>'
-        : '<select class="rule-target-sel" data-idx="' + i + '" aria-label="目标策略组">' + opts + '</select>' +
+      var info = Core.ruleDisplayInfo(r);
+      var afterMatch = seenMatch;
+      if (r.type === 'MATCH') seenMatch = true;
+      var nameHtml, tagHtml, orderCtl;
+      if (r.builtin) {
+        nameHtml = '<strong class="rule-title">' + esc(info.name) + '</strong>';
+        tagHtml = '<span class="rule-tag-badge">' + esc(info.tag) + '</span><span class="badge rule-lock-badge">' + esc(t('默认')) + '</span>';
+        orderCtl = '<span class="rule-order-static" title="' + esc(t('默认规则顺序固定')) + '">' + (i + 1) + '</span>';
+      } else {
+        nameHtml = '<input class="rule-name rule-name-input" data-idx="' + i + '" value="' + esc(r.name || '') + '" placeholder="' + esc(info.name || t('规则名称（可选）')) + '" aria-label="' + esc(t('规则名称（可选）')) + '">';
+        tagHtml = '<input class="rule-tag rule-tag-input" data-idx="' + i + '" value="' + esc(r.tag || '') + '" placeholder="' + esc(info.tag) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">';
+        orderCtl = '<input class="rule-order-input" data-idx="' + i + '" type="number" inputmode="numeric" min="1" max="' + total + '" step="1" value="' + (i + 1) + '" aria-label="' + esc(t('顺序')) + '" title="' + esc(t('输入顺序号后按回车快速调整（1 在最前）')) + '">';
+      }
+      var targetCtl = r.builtin
+        ? '<span class="rule-target-pill" title="' + esc(t('目标策略组')) + '">' + esc(r.target) + '</span>'
+        : '<select class="rule-target-sel" data-idx="' + i + '" aria-label="' + esc(t('目标策略组')) + '">' + opts + '</select>';
+      var orderBtns = r.builtin ? '' :
+        '<span class="rule-order-btns">' +
           '<button type="button" class="icon-btn xs" data-ract="up" data-idx="' + i + '" title="' + esc(t('上移')) + '" aria-label="' + esc(t('上移')) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-          '<button type="button" class="icon-btn xs" data-ract="down" data-idx="' + i + '" title="' + esc(t('下移')) + '" aria-label="' + esc(t('下移')) + '"' + (i === state.rules.length - 1 ? ' disabled' : '') + '>↓</button>' +
-          '<button type="button" class="icon-btn xs danger" data-ract="del" data-idx="' + i + '" title="' + esc(t('删除')) + '" aria-label="' + esc(t('删除')) + '">✕</button>';
-      return '<div class="rule-item' + (r.builtin ? ' locked' : '') + '">' +
-        '<div class="rule-main">' + nameInput + '<span class="rule-text">' + esc(ruleText(r)) + '</span></div>' +
-        '<div class="rule-side">' + side + '</div>' +
+          '<button type="button" class="icon-btn xs" data-ract="down" data-idx="' + i + '" title="' + esc(t('下移')) + '" aria-label="' + esc(t('下移')) + '"' + (i === total - 1 ? ' disabled' : '') + '>↓</button>' +
+        '</span>';
+      var delBtn = r.builtin ? '' :
+        '<button type="button" class="icon-btn xs danger rule-del-btn" data-ract="del" data-idx="' + i + '" title="' + esc(t('删除')) + '" aria-label="' + esc(t('删除')) + '">✕</button>';
+      return '<div class="rule-item' + (r.builtin ? ' locked' : '') + (afterMatch ? ' after-match' : '') + '" data-rule-idx="' + i + '">' +
+        '<div class="rule-info">' +
+          '<div class="rule-head">' + nameHtml + tagHtml + '</div>' +
+          '<code class="rule-text">' + esc(ruleText(r)) + '</code>' +
+        '</div>' +
+        '<div class="rule-side">' +
+          '<div class="rule-target">' + targetCtl + '</div>' +
+          '<div class="rule-order"><span class="rule-order-label">' + esc(t('顺序')) + '</span>' + orderCtl + orderBtns + '</div>' +
+          delBtn +
+        '</div>' +
       '</div>';
     }).join('');
     var warn = $('rule-warn');
@@ -2760,10 +2784,36 @@
 
     // 路由页：规则
     $('rule-list').addEventListener('change', function (e) {
-      var sel = e.target.closest('.rule-target-sel');
-      if (sel) { state.rules[Number(sel.dataset.idx)].target = sel.value; save(); refreshPreviewOnly(); return; }
-      var ni = e.target.closest('.rule-name-input');
-      if (ni) { state.rules[Number(ni.dataset.idx)].name = ni.value.trim(); save(); }
+      var el = e.target;
+      var idx = Number(el && el.dataset ? el.dataset.idx : NaN);
+      if (el.closest && el.closest('.rule-target-sel')) {
+        state.rules[idx].target = el.value; save(); refreshPreviewOnly(); return;
+      }
+      if (el.closest && el.closest('.rule-name-input')) {
+        state.rules[idx].name = el.value.trim(); save(); return;
+      }
+      if (el.closest && el.closest('.rule-tag-input')) {
+        state.rules[idx].tag = el.value.trim(); save(); return;
+      }
+      if (el.closest && el.closest('.rule-order-input')) {
+        var from = idx;
+        var want = parseInt(el.value, 10);
+        if (!isFinite(want)) want = from + 1;
+        want = Math.max(1, Math.min(state.rules.length, want));
+        if (Core.moveRule(state.rules, from, want - 1)) {
+          save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list'));
+        } else {
+          el.value = from + 1;
+        }
+      }
+    });
+    $('rule-list').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      var el = e.target;
+      if (el && el.classList && (el.classList.contains('rule-order-input') || el.classList.contains('rule-name-input') || el.classList.contains('rule-tag-input'))) {
+        e.preventDefault();
+        el.blur();
+      }
     });
     $('rule-list').addEventListener('click', function (e) {
       var btn = e.target.closest('button');
@@ -2771,8 +2821,8 @@
       var i = Number(btn.dataset.idx);
       var act = btn.getAttribute('data-ract');
       if (act === 'del') state.rules.splice(i, 1);
-      else if (act === 'up' && i > 0) { var t1 = state.rules[i - 1]; state.rules[i - 1] = state.rules[i]; state.rules[i] = t1; }
-      else if (act === 'down' && i < state.rules.length - 1) { var t2 = state.rules[i + 1]; state.rules[i + 1] = state.rules[i]; state.rules[i] = t2; }
+      else if (act === 'up') { if (!Core.moveRule(state.rules, i, i - 1)) return; }
+      else if (act === 'down') { if (!Core.moveRule(state.rules, i, i + 1)) return; }
       else return;
       save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list'));
     });
@@ -2781,12 +2831,24 @@
       var ty = $('rule-type').value;
       var payload = ty === 'RULE-SET' ? $('rule-provider').value : $('rule-payload').value.trim();
       if (ty !== 'MATCH' && !payload) { msg($('rule-msg'), t('请输入规则值'), false); return; }
-      var newRule = { type: ty, payload: ty === 'MATCH' ? '' : payload, target: $('rule-target').value, noResolve: $('rule-noresolve').checked && ty !== 'MATCH', builtin: false, name: $('rule-name').value.trim() };
-      var matchIdx = -1;
-      for (var ri = 0; ri < state.rules.length; ri++) { if (state.rules[ri].type === 'MATCH') { matchIdx = ri; break; } }
-      if (matchIdx === -1) state.rules.push(newRule); else state.rules.splice(matchIdx, 0, newRule);
+      var newRule = {
+        type: ty, payload: ty === 'MATCH' ? '' : payload, target: $('rule-target').value,
+        noResolve: $('rule-noresolve').checked && ty !== 'MATCH', builtin: false,
+        name: $('rule-name').value.trim(), tag: $('rule-tag') ? $('rule-tag').value.trim() : ''
+      };
+      if (ty === 'MATCH') {
+        // 自定义 MATCH 仍插在已有 MATCH 之前（保持兜底语义）
+        var matchIdx = -1;
+        for (var ri = 0; ri < state.rules.length; ri++) { if (state.rules[ri].type === 'MATCH') { matchIdx = ri; break; } }
+        if (matchIdx === -1) state.rules.push(newRule); else state.rules.splice(matchIdx, 0, newRule);
+      } else {
+        // 新自定义规则默认插入到局域网规则（private / private_ip）之后
+        var insIdx = Core.customRuleInsertIndex(state.rules);
+        state.rules.splice(insIdx, 0, newRule);
+      }
       $('rule-payload').value = '';
       $('rule-name').value = '';
+      if ($('rule-tag')) $('rule-tag').value = '';
       save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list'));
       msg($('rule-msg'), t('规则已添加'), true);
     });

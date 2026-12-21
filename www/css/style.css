@@ -537,15 +537,33 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
 .entity-form input, .entity-form select { flex: 1 1 130px; width: auto; }
 .member-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--border); }
 
-.rule-list { display: flex; flex-direction: column; gap: 6px; }
-.rule-item { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--surface); border-radius: 11px; padding: 7px 9px 7px 11px; flex-wrap: wrap; }
+.rule-list { display: flex; flex-direction: column; gap: 7px; }
+.rule-item { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 9px 11px 9px 13px; flex-wrap: wrap; transition: border-color .15s, box-shadow .15s; }
+.rule-item:hover { border-color: var(--border-strong); }
 .rule-item.locked { background: var(--surface-2); }
-.rule-main { display: flex; align-items: center; gap: 7px; flex: 1 1 200px; min-width: 0; flex-wrap: wrap; }
-.rule-name { width: 110px !important; flex: 0 1 110px; padding: 4px 8px !important; font-size: 12px !important; border-radius: 8px !important; }
-.rule-text { font-family: var(--mono); font-size: 12px; color: var(--text-2); word-break: break-all; line-height: 1.45; }
-.rule-side { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: none; margin-left: auto; }
-.rule-side select { width: auto; max-width: 160px; padding: 5px 28px 5px 9px; font-size: 12px; border-radius: 8px; }
-.rule-target-text { font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--surface-3); padding: 3px 9px; border-radius: 7px; }
+.rule-item.after-match { border-color: var(--warn-border); background: var(--warn-soft); }
+.rule-info { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.rule-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.rule-title { font-size: 13.5px; font-weight: 700; color: var(--text); line-height: 1.35; }
+.rule-name { width: 128px !important; flex: 0 1 128px; padding: 4px 8px !important; font-size: 12.5px !important; font-weight: 600; border-radius: 8px !important; }
+.rule-tag-badge { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.rule-tag-input { width: 96px !important; flex: 0 1 96px; padding: 3px 9px !important; font-size: 11px !important; font-weight: 600; border-radius: 999px !important; background: var(--primary-soft); color: var(--primary); border-color: transparent; text-align: center; }
+.rule-tag-input::placeholder { color: var(--primary); opacity: .55; }
+.rule-tag-input:focus { border-color: var(--primary); background: var(--surface); text-align: left; }
+.rule-lock-badge { font-size: 10.5px; padding: 2px 7px; }
+.rule-text { display: block; font-family: var(--mono); font-size: 12px; color: var(--text-2); word-break: break-all; line-height: 1.45; }
+.rule-side { display: flex; align-items: center; gap: 9px; flex: none; margin-left: auto; }
+.rule-target { display: flex; align-items: center; min-width: 0; }
+.rule-target-pill { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 8px; background: var(--surface-3); color: var(--text); border: 1px solid var(--border); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.rule-side select.rule-target-sel { width: auto; max-width: 150px; padding: 5px 26px 5px 9px; font-size: 12px; font-weight: 600; border-radius: 8px; }
+.rule-order { display: flex; align-items: center; gap: 5px; }
+.rule-order-label { font-size: 11px; font-weight: 600; color: var(--text-3); white-space: nowrap; }
+.rule-order-static { min-width: 30px; height: 28px; padding: 0 7px; border-radius: 8px; background: var(--surface-3); color: var(--text-3); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rule-order-input { width: 52px !important; height: 30px; padding: 4px 4px !important; text-align: center; font-size: 12.5px !important; font-weight: 700; border-radius: 8px !important; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.rule-order-input::-webkit-outer-spin-button, .rule-order-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.rule-order-btns { display: flex; flex-direction: column; gap: 2px; }
+.rule-order-btns .icon-btn.xs { width: 26px; height: 17px; border-radius: 6px; font-size: 11px; line-height: 1; }
+.rule-del-btn { align-self: center; }
 .card-hint { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }
 
 /* 设置折叠卡 */
@@ -698,7 +716,17 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
   .node-row { flex-wrap: wrap; row-gap: 5px; padding: 8px 9px; }
   .node-row .node-name { flex: 1 1 0; }
   .node-actions { margin-left: auto; }
-  .rule-side { margin-left: 0; width: 100%; justify-content: flex-end; }
+  .rule-item { padding: 10px 10px 10px 11px; gap: 9px; }
+  .rule-info { flex-basis: 100%; }
+  .rule-side { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 8px; }
+  .rule-target { flex: 1 1 120px; }
+  .rule-side select.rule-target-sel { width: 100%; max-width: none; font-size: 14px; }
+  .rule-order { flex: none; margin-left: auto; }
+  .rule-name { font-size: 14px !important; width: 130px !important; }
+  .rule-tag-input { font-size: 13px !important; width: 108px !important; padding: 5px 9px !important; }
+  .rule-order-input { width: 58px !important; height: 40px; padding: 4px !important; font-size: 16px !important; }
+  .rule-order-btns .icon-btn.xs { width: 30px; height: 20px; border-radius: 6px; }
+  .rule-del-btn { width: 34px; height: 34px; }
   .node-order { display: none; }
   .preview-actions .btn { padding: 11px 10px; }
   .preview-actions { position: sticky; bottom: calc(var(--bottom-nav-h) + 6px + env(safe-area-inset-bottom)); z-index: 5; background: var(--surface); padding: 10px 0 6px; margin-top: 0; border-radius: 12px; }
@@ -708,9 +736,7 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
     font-size: 16px;
     padding: 10px 12px;
   }
-  .rule-name { font-size: 14px !important; width: 96px !important; }
   .cand-loc { font-size: 14px !important; }
-  .rule-side select { font-size: 14px; }
 
   /* 弹窗改为底部抽屉 */
   .modal-mask { align-items: flex-end; padding: 0; }

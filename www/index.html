@@ -243,7 +243,7 @@
         </div>
 
         <div id="routing-rules-view" hidden>
-          <p class="hint card-hint">带「默认」标记的规则完全锁定；自己添加的规则可删除并自由排序。规则按从上到下匹配，<code>MATCH</code> 是兜底规则，导出时会自动忽略排在它之后的规则。</p>
+          <p class="hint card-hint">带「默认」标记的规则完全锁定（目标与顺序不可改、不能删除）；自己添加的规则可删除，并用「顺序」数字框或 ↑↓ 快速调整位置（新规则默认插在局域网规则之后）。规则按从上到下匹配，MATCH 是兜底规则，导出时会自动忽略排在它之后的规则。</p>
           <p id="rule-warn" class="alert warn" hidden></p>
           <div id="rule-list" class="rule-list"></div>
 
@@ -269,7 +269,10 @@
                   <input id="rule-payload" placeholder="如 example.com / 1.2.3.0/24 / CN">
                 </label>
                 <label class="field">规则名称（可选）
-                  <input id="rule-name" placeholder="仅写入注释，方便辨认">
+                  <input id="rule-name" placeholder="如 Stripe（仅写入注释，方便辨认）">
+                </label>
+                <label class="field">应用标签（可选）
+                  <input id="rule-tag" placeholder="如 支付平台 / 新闻资讯" maxlength="24">
                 </label>
                 <label class="field">目标策略组
                   <select id="rule-target"></select>
