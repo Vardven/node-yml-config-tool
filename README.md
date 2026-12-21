@@ -208,7 +208,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、数据目录升级兼容、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、订阅链接检测与我的模板、订阅检测按钮与源↔节点同步、粘贴源分组与国家检测、订阅拉取修复与多格式订阅导入（Worker 代理 / UA 重试 / 导入为本地节点）、订阅导入按订阅名自动建同名分组并复用已有分组、预览地区/直连分组本地 SVG 国旗（不依赖 emoji 字体）、桌面端经本机 mihomo 内核的节点出口实测（Cloudflare/WARP 节点真实国家定位、无内核提示与六语翻译）、分流规则页名称/应用标签/规则/顺序展示与自定义规则插到局域网后、默认规则解除锁定可自由调整并在重载后保留、规则卡片应用标签固定列对齐与等宽胶囊、CDN 节点无法实测时地点记为 CF、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）、移动端 PWA 清单/Capacitor 安全项/安全区触控/返回键弹窗、网页版自动补「订阅站点直连」规则（站点域名直连、已覆盖不重复、模板切换保留与导出顺序、删除后不再加回、短链导入提示六语翻译）等 **69 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、数据目录升级兼容、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、订阅链接检测与我的模板、订阅检测按钮与源↔节点同步、粘贴源分组与国家检测、订阅拉取修复与多格式订阅导入（Worker 代理 / UA 重试 / 导入为本地节点）、订阅导入按订阅名自动建同名分组并复用已有分组、预览地区/直连分组本地 SVG 国旗（不依赖 emoji 字体）、桌面端经本机 mihomo 内核的节点出口实测（Cloudflare/WARP 节点真实国家定位、无内核提示与六语翻译）、分流规则页名称/应用标签/规则/顺序展示与自定义规则插到局域网后、默认规则解除锁定可自由调整并在重载后保留、规则卡片应用标签固定列对齐与等宽胶囊、CDN 节点无法实测时地点记为 CF、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）、移动端 PWA 清单/Capacitor 安全项/安全区触控/返回键弹窗、网页版自动补「订阅站点直连」规则（站点域名直连、已覆盖不重复、模板切换保留与导出顺序、删除后不再加回、短链导入提示六语翻译）、应用图标统一（ICO 16/32/48/256 与 PNG/SVG 同源一致、窗口图标与 Windows/macOS 打包图标配置）等 **70 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -233,7 +233,8 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 │   ├── js/app.js               # 界面与本地存储、更新检查
 │   ├── js/i18n.js              # 7 种界面语言词典
 │   ├── manifest.webmanifest
-│   └── icon.svg
+│   ├── icon.svg                # 网页 favicon / PWA 图标（内嵌 256 PNG）
+│   └── icon.png                # 窗口图标 / PWA 图标（256×256）
 ├── electron/
 │   ├── main.js                 # Electron 主进程：原生拉取、出口实测 IPC、应用内更新下载/校验
 │   ├── preload.js
@@ -243,12 +244,13 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 │   ├── capacitor-save-as/      # 安卓系统另存为对话框
 │   └── capacitor-apptools/     # 安卓应用内更新（设备架构、安装器）
 ├── build/
-│   ├── icon.png                # 应用图标
+│   ├── icon.ico                # Windows 应用图标（16/32/48/256 多尺寸，与运行图标一致）
+│   ├── icon.png                # macOS / Linux 打包图标（1024×1024）
 │   └── installer-details.nsh   # Windows NSIS 安装/卸载明细与逐文件复制函数
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（69 项，含界面 / 桌面 / 移动端校验）
+│   └── regression.test.js      # 回归测试（70 项，含界面 / 桌面 / 移动端校验）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.1.0.md # 1.1.0 发布说明

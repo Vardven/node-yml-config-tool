@@ -21,12 +21,14 @@
     },
     "productName": "Clash YML 配置工具",
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "nsis",
         "portable"
       ]
     },
     "mac": {
+      "icon": "build/icon.png",
       "artifactName": "node-yml-config-tool-${version}-${arch}.${ext}",
       "category": "public.app-category.utilities",
       "identity": null,

@@ -1659,6 +1659,58 @@ test('30.1 站点域名直连规则插在局域网后、已覆盖不重复、模
     assert.notStrictEqual(ctx.window.t(tipKey), tipKey, lang + ' 缺少短链导入提示翻译');
   });
 });
+// ---------------------------------------------------------------------------
+// 31) 应用图标与测试运行图标统一（非蓝底 Y 占位图标）
+// ---------------------------------------------------------------------------
+test('31.1 桌面/网页应用图标统一为原子图案：ico/png/svg 一致且窗口与打包配置生效', function () {
+  var root = path.join(__dirname, '..');
+  var ico = fs.readFileSync(path.join(root, 'build', 'icon.ico'));
+  var png = fs.readFileSync(path.join(root, 'www', 'icon.png'));
+  var big = fs.readFileSync(path.join(root, 'build', 'icon.png'));
+  var svg = fs.readFileSync(path.join(root, 'www', 'icon.svg'), 'utf8');
+  var mainSrc = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  var pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  // ICO 目录：含 16/32/48/256 四种尺寸，256 条目为 PNG 且与 www/icon.png 完全一致
+  assert.strictEqual(ico.readUInt16LE(0), 0, 'ICO reserved');
+  assert.strictEqual(ico.readUInt16LE(2), 1, 'ICO type');
+  var count = ico.readUInt16LE(4);
+  assert.ok(count >= 4, 'ICO 应包含多种尺寸');
+  var sizes = {}, png256 = null;
+  for (var i = 0; i < count; i++) {
+    var off = 6 + i * 16;
+    var w = ico[off] || 256, h = ico[off + 1] || 256;
+    var sz = ico.readUInt32LE(off + 8), pos = ico.readUInt32LE(off + 12);
+    sizes[w + 'x' + h] = true;
+    if (w === 256) {
+      var blob = ico.slice(pos, pos + sz);
+      assert.ok(blob.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), '256 条目应为 PNG 压缩');
+      png256 = blob;
+    }
+  }
+  ['16x16', '32x32', '48x48', '256x256'].forEach(function (k) { assert.ok(sizes[k], 'ICO 缺少尺寸 ' + k); });
+  assert.ok(png256 && png256.equals(png), 'ICO 的 256 图标应与 www/icon.png 字节一致');
+  // PNG 尺寸：www/icon.png 256x256，build/icon.png 1024x1024
+  assert.strictEqual(png.readUInt32BE(16), 256, 'www/icon.png 宽度');
+  assert.strictEqual(png.readUInt32BE(20), 256, 'www/icon.png 高度');
+  assert.strictEqual(png[25], 6, 'www/icon.png 应为 RGBA');
+  assert.strictEqual(big.readUInt32BE(16), 1024, 'build/icon.png 宽度');
+  assert.strictEqual(big.readUInt32BE(20), 1024, 'build/icon.png 高度');
+  // www/icon.svg 内嵌同一份 PNG，不再是蓝底 Y 占位图
+  var m = /href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(svg);
+  assert.ok(m, 'icon.svg 应内嵌 PNG 图标');
+  assert.ok(Buffer.from(m[1], 'base64').equals(png), 'icon.svg 内嵌图标应与 www/icon.png 一致');
+  assert.strictEqual(svg.indexOf('>Y<'), -1, '不再使用蓝底 Y 占位图');
+  // 窗口图标与打包图标路径
+  var wStart = mainSrc.indexOf('const winOpts = {');
+  var wEnd = mainSrc.indexOf('};', wStart);
+  var winOpts = mainSrc.slice(wStart, wEnd);
+  assert.ok(winOpts.indexOf("icon: path.join(__dirname, '..', 'www', 'icon.png')") !== -1, 'BrowserWindow 应设置 icon（开发/非 Windows 与正式版一致）');
+  assert.strictEqual(pkg.build.win.icon, 'build/icon.ico', 'Windows 打包应使用多尺寸 ico');
+  assert.strictEqual(pkg.build.mac.icon, 'build/icon.png', 'macOS 打包应使用 1024 png');
+  var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  assert.ok(html.indexOf('<link rel="icon" href="icon.svg" type="image/svg+xml">') !== -1, '网页 favicon 应指向统一图标');
+});
+
 
 // ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
