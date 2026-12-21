@@ -1157,6 +1157,82 @@ test('22.2 订阅检测改为 Clash UA + Worker 代理，订阅源支持直接�
 });
 
 // ---------------------------------------------------------------------------
+// 23) 订阅导入本地节点：订阅名自动建同名分组，已有同名分组直接进入
+// ---------------------------------------------------------------------------
+test('23.1 订阅名自动创建同名分组，节点归入该分组并可导出为自定义分组', function () {
+  var st = Core.emptyState();
+  assert.strictEqual(st.groups.indexOf('AWS'), -1);
+  var res = Core.resolveImportGroup(st, 'AWS');
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.group, 'AWS');
+  assert.strictEqual(res.created, true);
+  assert.deepStrictEqual(st.groups, ['AWS']);
+  var added = Core.addNode(st, baseNode('trojan', { password: 'p', servername: 'a.example.com' }, { groupName: res.group, location: '美国' }));
+  assert.strictEqual(added.ok, true, added.error);
+  assert.strictEqual(added.node.groupName, 'AWS');
+  assert.strictEqual(Core.buildNodeName(added.node).indexOf('AWS|'), 0);
+  var custom = Core.listGroups(st).filter(function (g) { return g.name === 'AWS'; })[0];
+  assert.ok(custom && custom.custom === true, 'AWS 应出现在自定义分组中');
+  var y = Core.generateFullYaml(st);
+  mustInclude(y, 'name: AWS, type: select, include-all: true, filter: "^AWS\\\\|"', '自定义分组导出');
+  mustInclude(y, 'name: "AWS|美国|example.com|443"', '节点名以分组名为前缀');
+});
+
+test('23.2 已有同名分组时直接复用，不重复创建', function () {
+  var st = Core.emptyState();
+  assert.strictEqual(Core.addGroup(st, 'AWS').ok, true);
+  var before = st.groups.length;
+  var res = Core.resolveImportGroup(st, ' AWS ');
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.group, 'AWS');
+  assert.strictEqual(res.created, false);
+  assert.strictEqual(st.groups.length, before, '不应重复添加同名分组');
+  assert.strictEqual(st.groups.filter(function (g) { return g === 'AWS'; }).length, 1);
+  // 旧数据里只有节点带分组名、state.groups 未登记时：复用同名并把分组补登记，保证导出
+  var legacy = Core.emptyState();
+  legacy.nodes.push(baseNode('trojan', { password: 'p' }, { groupName: 'AWS' }));
+  var r2 = Core.resolveImportGroup(legacy, 'AWS');
+  assert.strictEqual(r2.group, 'AWS');
+  assert.strictEqual(r2.created, false);
+  assert.strictEqual(legacy.groups.indexOf('AWS') !== -1, true);
+});
+
+test('23.3 订阅名为保留名/非法字符/空时回落到「全部节点」', function () {
+  ['香港', '直连', '默认代理', '全部节点', '手动选择', 'DIRECT', 'bad|name', 'a,b', ''].forEach(function (bad) {
+    var st = Core.emptyState();
+    var res = Core.resolveImportGroup(st, bad);
+    assert.strictEqual(res.ok, false, bad + ' 应不可用');
+    assert.strictEqual(res.group, Core.ALL_GROUP, bad + ' 应回落全部节点');
+    assert.strictEqual(st.groups.length, 0, bad + ' 不应创建分组');
+  });
+});
+
+test('23.4 导入为本地节点按订阅名取分组，并提示分组与多语言文案', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var start = appSrc.indexOf('function importSubscriptionNodes');
+  var end = appSrc.indexOf('function detectSourceCountries', start);
+  assert.ok(start !== -1 && end > start, '应找到 importSubscriptionNodes');
+  var body = appSrc.slice(start, end);
+  assert.ok(body.indexOf('flushSourceDebounce();') !== -1, '导入前应刷新订阅名输入');
+  assert.ok(body.indexOf('var subName = String((sub && sub.name) || src.name || \'\').trim() || Core.autoSubName(url);') !== -1, '应取订阅名作为分组名');
+  assert.ok(body.indexOf('var groupRes = Core.resolveImportGroup(state, subName);') !== -1, '应按订阅名解析/创建分组');
+  assert.ok(body.indexOf('groupName: targetGroup') !== -1, '导入节点应写入目标分组');
+  assert.ok(body.indexOf('groupName: Core.ALL_GROUP') === -1, '导入节点不应再硬编码进入全部节点');
+  assert.ok(appSrc.indexOf("t('分组：{0}', importedGroup)") !== -1, '已导入提示应显示分组');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    var v = ctx.window.t('分组：{0}', 'AWS');
+    assert.notStrictEqual(v, '分组：{0}', lang + ' 缺少翻译：分组：{0}');
+    assert.ok(v.indexOf('AWS') !== -1, lang + ' 翻译应保留 {0} 占位符');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

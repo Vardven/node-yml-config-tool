@@ -711,7 +711,11 @@
         var url = String(src.url || '').trim();
         var chk = src.check && src.check.url === url ? src.check : null;
         var converted = !!(src.converted && src.convertedUrl === url);
-        var importedCount = converted ? state.nodes.filter(function (n) { return n.originSubUrl === url; }).length : 0;
+        var importedNodes = converted ? state.nodes.filter(function (n) { return n.originSubUrl === url; }) : [];
+        var importedCount = importedNodes.length;
+        var importedGroups = [];
+        importedNodes.forEach(function (n) { if (importedGroups.indexOf(n.groupName) === -1) importedGroups.push(n.groupName); });
+        var importedGroup = importedGroups.length === 1 ? importedGroups[0] : '';
         if (converted) total += importedCount;
         if (badge) {
           if (src.nameErr) { badge.className = 'badge warn'; badge.textContent = t('名称无效'); }
@@ -728,7 +732,7 @@
           else if (chk && chk.ok) {
             var fmtTxt = chk.format === 'links' ? t('链接列表（v2rayN 等）') : t('Clash 配置');
             var ht = t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + fmtTxt + ' · ' + new Date(chk.at).toLocaleTimeString();
-            if (converted) ht += '；' + t('已导入为本地节点');
+            if (converted) ht += '；' + t('已导入为本地节点') + (importedGroup ? ' · ' + t('分组：{0}', importedGroup) : '');
             else if (chk.format === 'links') ht += '；' + t('Clash 无法直接加载此格式，请点「导入为本地节点」');
             hint.className = 'src-hint ok';
             hint.textContent = ht;
@@ -1937,6 +1941,7 @@
     // 把订阅链接解析出的节点直接导入为本地节点（支持 Clash YAML / Base64 / v2rayN / 链接列表），
     // 导入后该订阅不再作为 proxy-provider 导出（v2rayN/base64 订阅 Clash 无法直接加载）。
     function importSubscriptionNodes(srcId) {
+      flushSourceDebounce();
       var src = findSource(srcId);
       if (!src || src.kind !== 'url') return;
       var url = String(src.url || '').trim();
@@ -1965,12 +1970,23 @@
         }
         var fmt = Core.decodeSubContent(content).yaml ? 'clash' : 'links';
         var typesTxt = subTypeBreakdown(parsed.cands);
+        // 目标分组：订阅名自动建同名分组；已有同名分组则直接进入该分组；
+        // 订阅名无法用作分组名（保留名/非法字符）时回落到「全部节点」。
+        var sub = src.subId ? (state.subscriptions || []).filter(function (x) { return x.id === src.subId; })[0] : null;
+        var subName = String((sub && sub.name) || src.name || '').trim() || Core.autoSubName(url);
+        // 已转为本地节点：先移除订阅，避免同名自定义分组与订阅分组冲突，也避免生成配置再出现 proxy-provider
+        if (src.subId) {
+          state.subscriptions = (state.subscriptions || []).filter(function (x) { return x.id !== src.subId; });
+          src.subId = '';
+        }
+        var groupRes = Core.resolveImportGroup(state, subName);
+        var targetGroup = groupRes.group;
         // 重新导入：先移除该地址以前导入的本地节点，再按最新内容重建
         state.nodes = state.nodes.filter(function (n) { return n.originSubUrl !== url; });
         var added = 0, dupCount = 0, suffixCount = 0;
         parsed.cands.forEach(function (c) {
           var r = Core.addNode(state, {
-            groupName: Core.ALL_GROUP, location: c.location || t('未知'),
+            groupName: targetGroup, location: c.location || t('未知'),
             type: c.type, server: c.server, port: c.port, details: c.details,
             originSubUrl: url
           });
@@ -1980,11 +1996,6 @@
         src.converted = true;
         src.convertedUrl = url;
         subNodesCache[url] = { cands: parsed.cands, errs: parsed.errs || [] };
-        // 已转为本地节点：移除订阅，避免生成配置里再出现 Clash 可能不支持的 proxy-provider
-        if (src.subId) {
-          state.subscriptions = (state.subscriptions || []).filter(function (x) { return x.id !== src.subId; });
-          src.subId = '';
-        }
         src.importing = false;
         if (!loadIssue) save();
         renderSources(); renderSubNodesSection(); renderPreview(); renderNodes(); renderGroups(); renderYaml();
@@ -1992,6 +2003,7 @@
         var m = t('导入完成：成功 {0} 条', added);
         if (dupCount) m += t('，{0} 个节点重复没有导入', dupCount);
         if (suffixCount) m += t('，{0} 个同名节点已自动添加协议后缀', suffixCount);
+        if (targetGroup !== Core.ALL_GROUP) m += '，' + t('分组：{0}', targetGroup);
         toast(m, added > 0);
       }
       fetchSubscription(url).then(doImport).catch(function (e) {

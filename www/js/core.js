@@ -861,6 +861,18 @@
     });
     return out;
   }
+  // 订阅导入为本地节点时的目标分组：用订阅名自动创建同名自定义分组；
+  // 已有同名分组（state.groups 或历史节点里出现过）直接复用，不重复创建。
+  // 订阅名为空、含 YAML 特殊字符或为内置/保留名时，回落到「全部节点」。
+  function resolveImportGroup(state, rawName) {
+    var name = String(rawName == null ? '' : rawName).trim();
+    var v = validateGroupName(name);
+    if (!v.ok) return { ok: false, group: ALL_GROUP, created: false };
+    name = v.name;
+    var existed = listGroups(state).some(function (g) { return g.name === name; });
+    if (!existed || state.groups.indexOf(name) === -1) state.groups.push(name);
+    return { ok: true, group: name, created: !existed };
+  }
 
   // ---------------------------------------------------------------------------
   // 分流预览与顺序：分组顺序存 settings.groupOrder；节点顺序即 state.nodes 顺序
@@ -1774,6 +1786,7 @@
     buildNodeName: buildNodeName,
     nodeYaml: nodeYaml,
     listGroups: listGroups,
+    resolveImportGroup: resolveImportGroup,
     effectiveGroupOrder: effectiveGroupOrder,
     moveGroup: moveGroup,
     previewGroups: previewGroups,
