@@ -6,6 +6,15 @@
 
 ## [Unreleased] — 2026-12-21
 
+### 订阅链接透传流量余量（subscription-userinfo）
+
+- **问题**：Clash Verge 等客户端靠订阅响应头 `subscription-userinfo` 显示已用/总流量、到期时间与进度条。工具把多个源订阅聚合成一份新配置后重新分发，长链 `/api/sub` 与短链 `/s/<id>` 的响应都没有这个头，因此导入的配置卡片只显示更新时间、看不到余量（而原订阅如 subboost 因带头能正常显示 `367GB / 8.00TB` 和到期日）。
+- **采集**：拉取源订阅时读取 `subscription-userinfo`——网页版由 `worker/index.mjs` 的 `/api/fetch-sub` 用 `X-Sub-Userinfo` 带回同源页面，桌面端 `fetch-text` IPC 改为返回 `{ text, userinfo }`（页面兼容旧版字符串返回）；按订阅 URL 存入 `settings.subQuota`，最多 50 条，界面「检测」结果里追加余量文本。
+- **合并与透传**：`core.js` 新增 `parseUserinfo` / `formatUserinfo` / `normalizeUserinfo` / `mergeUserinfo`（只接受 upload / download / total / expire 四个非负整数，多源流量求和、到期取最早）；生成订阅链接时把合并结果作为 `u` 参数附加（长链 query、短链 POST query 存入 Durable Object 记录），Worker 严格规范化后回写 `Subscription-Userinfo` 响应头，`GET` / `HEAD` 均生效，非法与注入字段一律丢弃。
+- **界面**：订阅链接弹窗显示当前余量与到期日，或提示源订阅未提供余量（仅粘贴内容 / 本地文件导入时无法提供）；6 种界面语言补齐文案。
+- **快照说明**：短链服务器只存密文与余量快照、不保存源订阅地址，所以余量是生成链接时采集的快照；源订阅用量变化后需在工具里重新检测订阅并重新生成链接。
+- 回归测试新增 32.1–32.3（纯函数、Worker 长链 / 短链 / 代理头透传与非法参数过滤、三端接线与六语词条），共 **73 项**全部通过。
+
 ### 原创应用图标：蓝紫渐变底 + 白猫剪影 + 左耳粉色蝴蝶结 + Y 铃铛
 
 - **设计**：极简扁平风格，只保留必要元素（无高光/阴影/胡须/虎斑/星星等装饰）：

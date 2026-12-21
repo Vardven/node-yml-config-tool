@@ -1712,6 +1712,63 @@
   // ------------------------------------------------------------ 订阅内容解码
   // 支持：base64 内容（标准 / URL 安全 / 无填充 / 双层编码，解码后可以是链接
   // 列表或 Clash YAML）、一行一条的链接列表、Clash 配置 YAML。
+  // ---------------------------------------------------------------------------
+  // 订阅流量余量（subscription-userinfo 响应头）
+  // ---------------------------------------------------------------------------
+  // Clash Verge / Clash Meta / OpenClash 等客户端靠订阅响应里的
+  //   subscription-userinfo: upload=...; download=...; total=...; expire=...
+  // 显示已用流量、总流量、到期时间与进度条。本工具把多个源订阅聚合成一份
+  // 新配置后重新分发，必须把源订阅的余量合并后继续透传，否则客户端看不到余量。
+  var USERINFO_KEYS = ['upload', 'download', 'total', 'expire'];
+
+  // 严格解析：只接受四个非负整数字段；未知字段（reset_day / plan 等）与
+  // 任意非法内容一律忽略，保证放进 HTTP 响应头的永远是可预期的数字串。
+  function parseUserinfo(raw) {
+    var text = String(raw == null ? '' : raw).trim();
+    if (!text || text.length > 512) return null;
+    var out = {};
+    var saw = false;
+    text.split(';').forEach(function (part) {
+      var m = /^\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(\d+(?:\.\d+)?)\s*$/.exec(part);
+      if (!m) return;
+      var key = m[1].toLowerCase();
+      if (USERINFO_KEYS.indexOf(key) === -1) return;
+      var num = Number(m[2]);
+      if (!isFinite(num) || num < 0) return;
+      out[key] = Math.floor(num);
+      saw = true;
+    });
+    return saw ? out : null;
+  }
+
+  // 固定字段顺序输出标准字符串；页面生成链接参数与 Worker 写响应头共用同一格式。
+  function formatUserinfo(obj) {
+    if (!obj || typeof obj !== 'object') return '';
+    return USERINFO_KEYS.filter(function (k) {
+      return typeof obj[k] === 'number' && isFinite(obj[k]) && obj[k] >= 0;
+    }).map(function (k) { return k + '=' + Math.floor(obj[k]); }).join('; ');
+  }
+
+  function normalizeUserinfo(raw) {
+    return formatUserinfo(parseUserinfo(raw));
+  }
+
+  // 多个源订阅合并：流量类字段求和，到期时间取最早（最小值）。
+  function mergeUserinfo(items) {
+    var out = {};
+    (items || []).forEach(function (it) {
+      var o = typeof it === 'string' ? parseUserinfo(it) : (it && typeof it === 'object' ? it : null);
+      if (!o) return;
+      USERINFO_KEYS.forEach(function (k) {
+        if (typeof o[k] !== 'number' || !isFinite(o[k]) || o[k] < 0) return;
+        if (k === 'expire') {
+          if (typeof out.expire !== 'number' || o.expire < out.expire) out.expire = o.expire;
+        } else out[k] = (out[k] || 0) + o[k];
+      });
+    });
+    return Object.keys(out).length ? out : null;
+  }
+
   // 整段输入是否只是一条 http(s) 订阅链接（允许复制时折行产生的空白）。
   // 用于导入弹窗区分「订阅链接」与「订阅内容 / 节点链接」：前者只检测有效性与节点数。
   function extractSubUrl(text) {
@@ -1948,6 +2005,11 @@
     buildShareLink: buildShareLink,
     decodeSubContent: decodeSubContent,
     extractSubUrl: extractSubUrl,
+    USERINFO_KEYS: USERINFO_KEYS,
+    parseUserinfo: parseUserinfo,
+    formatUserinfo: formatUserinfo,
+    normalizeUserinfo: normalizeUserinfo,
+    mergeUserinfo: mergeUserinfo,
     parseClashProxies: parseClashProxies,
     ALL_GROUP: ALL_GROUP,
     POLICY_GROUPS: POLICY_GROUPS,

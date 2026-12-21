@@ -77,6 +77,9 @@
     s.groups = (s.groups || []).filter(function (g) { return g !== '默认' && g !== Core.ALL_GROUP; });
     s.nodes.forEach(function (n) { if (n.groupName === '默认') n.groupName = Core.ALL_GROUP; });
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
+    // 各源订阅最近一次返回的余量信息（subscription-userinfo），按订阅 URL 存标准字符串；
+    // 生成订阅链接时合并后透传给客户端，用于显示流量与到期时间。
+    if (!s.settings.subQuota || typeof s.settings.subQuota !== 'object' || Array.isArray(s.settings.subQuota)) s.settings.subQuota = {};
     // 模板：旧数据没有该字段时保持完整版（与原有 39 条内置规则一致）；全新空数据默认标准版
     if (!hadTemplate) s.settings.template = freshEmpty ? 'standard' : 'full';
     s.settings.template = Core.normalizeTemplate(s.settings.template);
@@ -720,6 +723,8 @@
           else if (chk && chk.ok) {
             var fmtTxt = chk.format === 'links' ? t('链接列表（v2rayN 等）') : t('Clash 配置');
             var ht = t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + fmtTxt + ' · ' + new Date(chk.at).toLocaleTimeString();
+            var qt = quotaText(Core.parseUserinfo((state.settings.subQuota || {})[url]));
+            if (qt) ht += '；' + t('余量：{0}', qt);
             if (converted) ht += '；' + t('已导入为本地节点') + (importedGroup ? ' · ' + t('分组：{0}', importedGroup) : '');
             else if (chk.format === 'links') ht += '；' + t('Clash 无法直接加载此格式，请点「导入为本地节点」');
             hint.className = 'src-hint ok';
@@ -1413,6 +1418,58 @@
     applyI18n();
   }
 
+  // ================================================================== 订阅余量（subscription-userinfo）
+  // 客户端只在订阅响应头带 subscription-userinfo 时显示已用/总流量与到期时间。
+  // 本工具聚合多个源订阅重新分发，所以：拉取源订阅时采集 → 合并 → 生成链接时带上 →
+  // Worker 回写响应头。源订阅本身不带该头（或仅粘贴内容/本地文件导入）时无法凭空生成。
+  function humanBytes(n) {
+    if (!isFinite(n) || n <= 0) return '0 B';
+    var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    var i = Math.max(0, Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024))));
+    var v = n / Math.pow(1024, i);
+    return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' ' + units[i];
+  }
+  function quotaText(q) {
+    if (!q) return '';
+    var used = (q.upload || 0) + (q.download || 0);
+    var parts = [q.total ? humanBytes(used) + ' / ' + humanBytes(q.total) : humanBytes(used)];
+    if (q.expire) {
+      var d = new Date(q.expire * 1000);
+      if (!isNaN(d.getTime())) parts.push(t('到期 {0}', d.toLocaleDateString()));
+    }
+    return parts.join(' · ');
+  }
+  function recordSubUserinfo(url, raw) {
+    var norm = Core.normalizeUserinfo(raw);
+    if (!norm || !url) return;
+    if (!state.settings.subQuota || typeof state.settings.subQuota !== 'object') state.settings.subQuota = {};
+    if (state.settings.subQuota[url] === norm) return;
+    // 只保留最近 50 条，避免反复导入订阅后本地存储无限增长
+    var keys = Object.keys(state.settings.subQuota);
+    if (keys.length >= 50) delete state.settings.subQuota[keys[0]];
+    state.settings.subQuota[url] = norm;
+    save();
+    try { if ($('sources')) updateSourceMeta(); } catch (e) { /* 界面尚未就绪时忽略 */ }
+  }
+  function currentSourceUrls() {
+    var urls = [];
+    (state.settings.quickSources || []).forEach(function (s) {
+      if (s && s.kind === 'url' && s.url) urls.push(String(s.url).trim());
+    });
+    (state.subscriptions || []).forEach(function (s) { if (s && s.url) urls.push(String(s.url).trim()); });
+    if (subPending && subPending.url) urls.push(String(subPending.url).trim());
+    return urls.filter(function (u, i) { return u && urls.indexOf(u) === i; });
+  }
+  function subscriptionQuota() {
+    var map = state.settings.subQuota || {};
+    var items = currentSourceUrls().map(function (u) { return map[u]; }).filter(Boolean);
+    return Core.mergeUserinfo(items);
+  }
+  function quotaQuery() {
+    var s = Core.formatUserinfo(subscriptionQuota());
+    return s ? 'u=' + encodeURIComponent(s) : '';
+  }
+
   // ================================================================== 订阅链接（短链优先）
   function b64urlFromBytes(bytes) {
     var chunks = [];
@@ -1436,9 +1493,10 @@
         return;
       }
       var bytes = new TextEncoder().encode(yaml);
+      var q = quotaQuery();
       gzipBytes(bytes).then(function (gz) {
-        if (!gz) { resolve(location.origin + '/api/sub?c=p' + b64urlFromBytes(bytes)); return; }
-        resolve(location.origin + '/api/sub?c=g' + b64urlFromBytes(gz));
+        if (!gz) { resolve(location.origin + '/api/sub?c=p' + b64urlFromBytes(bytes) + (q ? '&' + q : '')); return; }
+        resolve(location.origin + '/api/sub?c=g' + b64urlFromBytes(gz) + (q ? '&' + q : ''));
       }).catch(reject);
     });
   }
@@ -1454,6 +1512,7 @@
         return;
       }
       var bytes = new TextEncoder().encode(yaml);
+      var q = quotaQuery();
       gzipBytes(bytes).then(function (gz) {
         var keyBytes = new Uint8Array(32); cryptoObj.getRandomValues(keyBytes);
         var iv = new Uint8Array(12); cryptoObj.getRandomValues(iv);
@@ -1469,7 +1528,7 @@
             tooLarge.tooLarge = true;
             throw tooLarge;
           }
-          return fetch(location.origin + '/api/sub', {
+          return fetch(location.origin + '/api/sub' + (q ? '?' + q : ''), {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
             body: payload
@@ -1491,6 +1550,18 @@
       note.textContent = mode === 'short'
         ? t('短链接已生成：配置加密后暂存在 Cloudflare 存储（90 天内有效），密钥放在链接参数中；服务器不保存明文。')
         : t('内嵌长链接已生成：配置压缩在链接中，服务器不保存数据；当前站点未启用短链接存储。');
+    }
+    var quotaEl = $('quick-sub-quota');
+    if (quotaEl) {
+      var qText = quotaText(subscriptionQuota());
+      quotaEl.hidden = false;
+      if (qText) {
+        quotaEl.className = 'msg ok';
+        quotaEl.textContent = t('订阅余量：{0}（生成链接时的快照，导入客户端后显示流量与到期时间；用量变化请重新检测订阅并重新生成）', qText);
+      } else {
+        quotaEl.className = 'msg';
+        quotaEl.textContent = t('源订阅未提供余量信息（subscription-userinfo），客户端不会显示流量与到期时间；仅粘贴内容或本地文件导入时同样无法提供。');
+      }
     }
     var subMsg = $('quick-sub-msg');
     if (subMsg) {
@@ -2467,10 +2538,18 @@
     });
     function fetchSubscription(url) {
       var headers = { 'User-Agent': 'Clash/1.18.0' };
-      if (window.nativeFetch) return window.nativeFetch(url, headers);
+      // 新版桌面端返回 { text, userinfo }；旧版只返回字符串，按字符串兼容。
+      if (window.nativeFetch) return window.nativeFetch(url, headers).then(function (r) {
+        if (r && typeof r === 'object') {
+          recordSubUserinfo(url, r.userinfo);
+          return String(r.text || '');
+        }
+        return String(r || '');
+      });
       function directFetch() {
         return fetch(url, { headers: headers }).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
+          recordSubUserinfo(url, r.headers.get('subscription-userinfo'));
           return r.text();
         }).catch(function (e) {
           var m = (e && e.message) || String(e);
@@ -2484,6 +2563,7 @@
       return fetch('/api/fetch-sub?url=' + encodeURIComponent(url), {
         headers: { 'X-Requested-With': 'node-yml-config-tool' }
       }).then(function (r) {
+        var quotaHeader = r.headers.get('X-Sub-Userinfo') || r.headers.get('Subscription-Userinfo');
         return r.text().then(function (txt) {
           if (!r.ok) {
             if (r.status === 404 || r.status === 405 || r.status === 501) { var pe = { proxyUnavailable: true }; throw pe; }
@@ -2494,6 +2574,7 @@
           var ct = r.headers.get('content-type') || '';
           // 静态托管可能把 /api/fetch-sub 回退为 index.html：识别后回退直接拉取
           if (/text\/html/i.test(ct) && /^\s*(<!doctype html|<html)/i.test(txt)) { var pe2 = { proxyUnavailable: true }; throw pe2; }
+          recordSubUserinfo(url, quotaHeader);
           return txt;
         });
       }).catch(function (e) {

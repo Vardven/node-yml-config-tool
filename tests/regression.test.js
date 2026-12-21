@@ -1816,5 +1816,106 @@ test('综合.1 生成 YAML 含新分组/订阅且无重复策略组', function (
   });
 })();
 
+// ---------------------------------------------------------------------------
+// 32) 订阅余量透传（subscription-userinfo）：聚合后重新分发的订阅也要显示流量/到期
+// ---------------------------------------------------------------------------
+test('32.1 core：余量头解析 / 规范化 / 多源合并', function () {
+  assert.deepStrictEqual(Core.parseUserinfo('upload=100; download=200; total=1024; expire=1798502400'),
+    { upload: 100, download: 200, total: 1024, expire: 1798502400 });
+  assert.deepStrictEqual(Core.parseUserinfo('total=1024; reset_day=1; plan=VIP; evil=<script>'), { total: 1024 });
+  assert.strictEqual(Core.parseUserinfo('anything but numbers'), null);
+  assert.strictEqual(Core.parseUserinfo(''), null);
+  assert.strictEqual(Core.normalizeUserinfo('DOWNLOAD = 7 ; expire=1798502400 ; upload=3'),
+    'upload=3; download=7; expire=1798502400');
+  assert.strictEqual(Core.formatUserinfo({ expire: 1, total: 10, upload: 2 }), 'upload=2; total=10; expire=1');
+  var merged = Core.mergeUserinfo([
+    'upload=100; download=200; total=1024; expire=1798502400',
+    'upload=50; download=25; total=2048; expire=1790000000',
+    null, 'garbage'
+  ]);
+  assert.deepStrictEqual(merged, { upload: 150, download: 225, total: 3072, expire: 1790000000 });
+  assert.strictEqual(Core.mergeUserinfo([]), null);
+  assert.strictEqual(Core.USERINFO_KEYS.join(','), 'upload,download,total,expire');
+});
+test('32.2 Worker：长链/短链回写余量头、非法参数过滤、fetch-sub 采集上游余量', function () {
+  var root = path.join(__dirname, '..');
+  var workerUrl = require('url').pathToFileURL(path.join(root, 'worker', 'index.mjs')).href;
+  var script = [
+    'import worker, { SubStore } from ' + JSON.stringify(workerUrl) + ';',
+    'function b64url(bytes){let bin="";for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);return btoa(bin).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");}',
+    'async function gz(text){const cs=new CompressionStream("gzip");const w=cs.writable.getWriter();w.write(new TextEncoder().encode(text));w.close();return new Uint8Array(await new Response(cs.readable).arrayBuffer());}',
+    'class MemStorage{constructor(){this.m=new Map();}async put(k,v){this.m.set(k,v);}async get(k){return this.m.get(k);}async deleteAll(){this.m.clear();}}',
+    'function makeEnv(){const map=new Map();return {_map:map,SUB_DO:{idFromName:(n)=>n,get:(id)=>{if(!map.has(id)){const st=new MemStorage();const inst=new SubStore({storage:st},{});map.set(id,inst);inst._storage=st;}const inst=map.get(id);return {fetch:(req)=>inst.fetch(req)};}}}};',
+    'const yaml="proxies: []\\n";',
+    'const p="p"+b64url(new TextEncoder().encode(yaml));',
+    'const U="upload=100; download=200; total=1024; expire=1798502400";',
+    'let r=await worker.fetch(new Request("https://x.test/api/sub?c="+p+"&u="+encodeURIComponent(U)));',
+    'if(r.headers.get("subscription-userinfo")!==U) throw new Error("long link should echo userinfo, got "+r.headers.get("subscription-userinfo"));',
+    'r=await worker.fetch(new Request("https://x.test/api/sub?c="+p));',
+    'if(r.headers.get("subscription-userinfo")) throw new Error("no u param should not add userinfo header");',
+    'r=await worker.fetch(new Request("https://x.test/api/sub?c="+p+"&u="+encodeURIComponent("total=999; bad=1; evil=foo; expire=1\\r\\nX-Injected: 1")));',
+    'if(r.headers.get("subscription-userinfo")!=="total=999") throw new Error("should drop injected/unknown fields, got "+r.headers.get("subscription-userinfo"));',
+    'r=await worker.fetch(new Request("https://x.test/api/sub?c="+p+"&u="+encodeURIComponent("upload=1; expire=1798502400; bad=2")));',
+    'if(r.headers.get("subscription-userinfo")!=="upload=1; expire=1798502400") throw new Error("should keep valid fields in fixed order, got "+r.headers.get("subscription-userinfo"));',
+    'const env=makeEnv();',
+    'const keyBytes=crypto.getRandomValues(new Uint8Array(32));',
+    'const iv=crypto.getRandomValues(new Uint8Array(12));',
+    'const ck=await crypto.subtle.importKey("raw",keyBytes,{name:"AES-GCM"},false,["encrypt"]);',
+    'const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},ck,await gz(yaml)));',
+    'const all=new Uint8Array(12+ct.length);all.set(iv,0);all.set(ct,12);',
+    'const payload="e"+b64url(all);',
+    'const pr=await worker.fetch(new Request("https://x.test/api/sub?u="+encodeURIComponent(U),{method:"POST",headers:{Origin:"https://x.test"},body:payload}),env);',
+    'if(pr.status!==201) throw new Error("short create failed "+pr.status);',
+    'const pj=await pr.json(); const kn=b64url(keyBytes);',
+    'const rec=JSON.parse(await env._map.get("sub:"+pj.id)._storage.get("record"));',
+    'if(rec.u!==U) throw new Error("short record should store userinfo, got "+rec.u);',
+    'const sr=await worker.fetch(new Request("https://x.test/s/"+pj.id+"?k="+kn),env);',
+    'if(sr.status!==200||sr.headers.get("subscription-userinfo")!==U) throw new Error("short link should echo userinfo");',
+    'const hr=await worker.fetch(new Request("https://x.test/s/"+pj.id+"?k="+kn,{method:"HEAD"}),env);',
+    'if(hr.headers.get("subscription-userinfo")!==U) throw new Error("short HEAD should echo userinfo");',
+    'const pr2=await worker.fetch(new Request("https://x.test/api/sub",{method:"POST",body:payload}),env);',
+    'const pj2=await pr2.json();',
+    'const sr2=await worker.fetch(new Request("https://x.test/s/"+pj2.id+"?k="+kn),env);',
+    'if(sr2.headers.get("subscription-userinfo")) throw new Error("short link without u should not echo userinfo");',
+    'const H={"X-Requested-With":"node-yml-config-tool"};',
+    'const base="https://site.test/api/fetch-sub?url="+encodeURIComponent("https://sub.example.com/a");',
+    'globalThis.fetch=async()=>new Response("vless://ok",{status:200,headers:{"subscription-userinfo":"upload=1; download=2; total=3; expire=4; reset_day=5"}});',
+    'r=await worker.fetch(new Request(base,{headers:H}));',
+    'if(r.headers.get("X-Sub-Userinfo")!=="upload=1; download=2; total=3; expire=4") throw new Error("fetch-sub should forward upstream userinfo, got "+r.headers.get("X-Sub-Userinfo"));',
+    'globalThis.fetch=async()=>new Response("vless://ok",{status:200});',
+    'r=await worker.fetch(new Request(base,{headers:H}));',
+    'if(r.headers.get("X-Sub-Userinfo")) throw new Error("fetch-sub without upstream userinfo should not add header");',
+    'console.log("USERINFO_OK");'
+  ].join('\n');
+  var out = cp.execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.ok(out.indexOf('USERINFO_OK') !== -1, 'Worker 余量测试输出异常: ' + out);
+});
+test('32.3 三端：余量采集、链接参数、界面提示与多语言词条齐全', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var worker = fs.readFileSync(path.join(root, 'worker', 'index.mjs'), 'utf8');
+  var main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  var i18n = fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8');
+  assert.ok(appSrc.indexOf('function recordSubUserinfo') !== -1, '拉取订阅后应记录余量');
+  assert.ok(appSrc.indexOf("r.headers.get('X-Sub-Userinfo')") !== -1, '网页版应读 Worker 带回的余量头');
+  assert.ok(appSrc.indexOf('function subscriptionQuota') !== -1 && appSrc.indexOf('Core.mergeUserinfo(items)') !== -1, '应合并多源余量');
+  assert.ok(appSrc.indexOf("'u=' + encodeURIComponent(s)") !== -1, '生成链接应带余量参数');
+  assert.ok(appSrc.indexOf("'/api/sub?c=g'") !== -1 && appSrc.indexOf("(q ? '&' + q : '')") !== -1, '长链应拼余量参数');
+  assert.ok(appSrc.indexOf("'/api/sub' + (q ? '?' + q : '')") !== -1, '短链 POST 应拼余量参数');
+  assert.ok(appSrc.indexOf('quick-sub-quota') !== -1 && html.indexOf('id="quick-sub-quota"') !== -1, '弹窗应有余量提示');
+  assert.ok(appSrc.indexOf("typeof r === 'object'") !== -1, '桌面端应兼容返回对象');
+  assert.ok(main.indexOf("userinfo: res.headers.get('subscription-userinfo')") !== -1, 'Electron 应回传订阅余量头');
+  assert.ok(worker.indexOf("h['Subscription-Userinfo'] = u") !== -1, 'Worker 应回写标准余量头');
+  var q = /var QUICK_I18N = (\{.*\});/.exec(i18n);
+  assert.ok(q, 'QUICK_I18N 词典应存在');
+  var dict = JSON.parse(q[1]);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    assert.ok(dict[lang]['到期 {0}'] && dict[lang]['余量：{0}'], lang + ' 缺少余量词条');
+    assert.ok(dict[lang]['订阅余量：{0}（生成链接时的快照，导入客户端后显示流量与到期时间；用量变化请重新检测订阅并重新生成）'], lang + ' 缺少弹窗提示词条');
+    assert.ok(dict[lang]['源订阅未提供余量信息（subscription-userinfo），客户端不会显示流量与到期时间；仅粘贴内容或本地文件导入时同样无法提供。'], lang + ' 缺少无余量提示词条');
+  });
+});
+
 console.log('\n共 ' + (passed + failed) + ' 项，通过 ' + passed + '，失败 ' + failed);
 process.exit(failed ? 1 : 0);
