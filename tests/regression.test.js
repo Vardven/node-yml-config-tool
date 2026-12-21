@@ -1056,6 +1056,34 @@ test('20.1 桌面端 userData 固定回旧目录 node-yml-config-tool，并兼�
 });
 
 // ---------------------------------------------------------------------------
+// 21) 生成页粘贴源：快捷设置分组 + 检测国家
+// ---------------------------------------------------------------------------
+test('21.1 粘贴源卡片提供分组选择与检测国家，切换分组同步移动节点', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var css = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  assert.ok(appSrc.indexOf('class="src-group-sel"') !== -1 && appSrc.indexOf('data-sgroup=') !== -1, '粘贴源卡片应渲染分组下拉框');
+  assert.ok(appSrc.indexOf("data-sact=\"detect\"") !== -1 && appSrc.indexOf("t('检测国家')") !== -1, '粘贴源卡片应渲染「检测国家」按钮');
+  assert.ok(appSrc.indexOf('data-newgroupfor=') !== -1 && appSrc.indexOf("data-sact=\"applygroup\"") !== -1, '选择新建分组时应展开行内输入与「应用」');
+  assert.ok(appSrc.indexOf('function setSourceGroup') !== -1 && appSrc.indexOf('src.groupName = target;') !== -1, '应有切换分组并移动该源节点的逻辑');
+  assert.ok(appSrc.indexOf("n.quickSourceId === src.id") !== -1 && appSrc.indexOf('n.groupName = target') !== -1, '切换分组只影响该粘贴源名下节点');
+  assert.ok(appSrc.indexOf('function detectSourceCountries') !== -1 && appSrc.indexOf('lookupServerCountry(server)') !== -1, '应有粘贴源批量检测国家逻辑');
+  assert.ok(appSrc.indexOf("if (typeof src.groupName !== 'string' || !src.groupName) src.groupName = Core.ALL_GROUP;") !== -1, '旧数据应补默认分组');
+  assert.ok(appSrc.indexOf('groupName: c.fromPrefix ? c.groupName : (targetGroup') !== -1, '内容变化重建节点时应使用该源的目标分组');
+  assert.ok(css.indexOf('.src-config') !== -1 && css.indexOf('.src-newgroup-row') !== -1, '应有粘贴源分组/检测行的样式');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    ['检测国家', '导入到分组', '请先填写新分组名', '分组已更新：{0}', '请先粘贴内容解析出节点', '检测失败：{0}'].forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {

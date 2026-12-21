@@ -394,8 +394,11 @@
           var linked = src.subId ? (state.subscriptions || []).filter(function (x) { return x && x.id === src.subId; })[0] : null;
           src.name = linked && linked.name ? String(linked.name) : '';
         }
-      } else if (typeof src.content !== 'string') {
-        src.content = '';
+      } else {
+        if (typeof src.content !== 'string') src.content = '';
+        // 粘贴源的目标分组：空 / 不存在 / 保留名时回落到「全部节点」
+        if (typeof src.groupName !== 'string' || !src.groupName) src.groupName = Core.ALL_GROUP;
+        if (src.groupName !== Core.ALL_GROUP && !Core.validateGroupName(src.groupName).ok) src.groupName = Core.ALL_GROUP;
       }
       if (typeof src.collapsed !== 'boolean') src.collapsed = false;
     });
@@ -424,6 +427,32 @@
   function findSource(id) {
     return ensureSources().filter(function (s) { return s.id === id; })[0] || null;
   }
+  // 修改粘贴源的目标分组：记到源上，并把该源名下的本地节点一起移到新分组
+  // （重名时自动补协议后缀 / 序号，规则与节点管理共用 state.nodes）。
+  function setSourceGroup(src, name) {
+    var target = String(name || '').trim() || Core.ALL_GROUP;
+    if (target !== Core.ALL_GROUP) {
+      var gv = Core.validateGroupName(target);
+      if (!gv.ok) return { ok: false, error: gv.error };
+      target = gv.name;
+    }
+    src.groupName = target;
+    var owned = state.nodes.filter(function (n) { return n.quickSourceId === src.id; });
+    if (target !== Core.ALL_GROUP && owned.length && state.groups.indexOf(target) === -1) state.groups.push(target);
+    var taken = {};
+    state.nodes.forEach(function (n) { if (n.quickSourceId !== src.id) taken[Core.buildNodeName(n)] = true; });
+    owned.forEach(function (n) {
+      n.groupName = target;
+      if (!taken[Core.buildNodeName(n)]) { taken[Core.buildNodeName(n)] = true; return; }
+      var base = n.suffix || n.type || 'node';
+      n.suffix = base;
+      var k = 2;
+      while (taken[Core.buildNodeName(n)]) { n.suffix = base + k; k++; }
+      taken[Core.buildNodeName(n)] = true;
+    });
+    owned.forEach(function (n) { n.name = Core.buildNodeName(n); });
+    return { ok: true, group: target, moved: owned.length };
+  }
   function parsePasted(text) {
     var body = String(text || '').trim();
     var out = { cands: [], errs: [], hasProviders: /(^|\n)\s*proxy-providers\s*:/.test(body), empty: !body };
@@ -437,7 +466,7 @@
           (parts[0] === Core.ALL_GROUP || Core.validateGroupName(parts[0]).ok);
         if (prefixOk) { g = parts[0]; loc = parts[1]; }
         else { var det = Core.detectCountry({ remark: it.rawName, server: it.server }); loc = det && det.loc ? det.loc : ''; }
-        out.cands.push({ type: it.type, server: it.server, port: it.port, details: it.details, groupName: g, location: loc });
+        out.cands.push({ type: it.type, server: it.server, port: it.port, details: it.details, groupName: g, location: loc, fromPrefix: prefixOk });
       });
     } else {
       res.links.forEach(function (line) {
@@ -547,9 +576,13 @@
         state.nodes = state.nodes.filter(function (n) { return n.quickSourceId !== src.id; });
         var parsed = parsePasted(content);
         var added = 0, dup = 0;
+        var targetGroup = src.groupName || Core.ALL_GROUP;
+        delete src.detectMsg;
+        delete src.detectOk;
         parsed.cands.forEach(function (c) {
           var node = {
-            groupName: c.groupName || Core.ALL_GROUP, location: c.location || t('未知'),
+            groupName: c.fromPrefix ? c.groupName : (targetGroup || c.groupName || Core.ALL_GROUP),
+            location: c.location || t('未知'),
             type: c.type, server: c.server, port: c.port, details: c.details, quickSourceId: src.id
           };
           var r = Core.addNode(state, node);
@@ -577,7 +610,22 @@
         body = '<input class="src-name" data-sfield="name" data-sid="' + esc(src.id) + '" type="text" value="' + esc(src.name || '') + '" placeholder="' + esc(t('订阅名称（留空按域名自动命名）')) + '" maxlength="80" autocomplete="off" spellcheck="false" aria-label="' + esc(t('订阅名称（留空按域名自动命名）')) + '">' +
           '<input class="src-url" data-sfield="url" data-sid="' + esc(src.id) + '" type="url" value="' + esc(src.url || '') + '" placeholder="https://example.com/sub?token=xxx" autocomplete="off" spellcheck="false" aria-label="订阅链接">';
       } else {
-        body = '<textarea class="src-paste" data-sfield="content" data-sid="' + esc(src.id) + '" rows="4" placeholder="' + esc(t('在此粘贴节点分享链接（vless://、ss://…）、Base64 订阅内容或 Clash YAML（proxies）。')) + '">' + esc(src.content || '') + '</textarea>';
+        var curGroup = src.groupName || Core.ALL_GROUP;
+        var groupNames = Core.listGroups(state).map(function (g) { return g.name; });
+        if (curGroup !== Core.ALL_GROUP && groupNames.indexOf(curGroup) === -1) groupNames.push(curGroup);
+        var groupOpts = groupNames.map(function (gn) {
+          return '<option value="' + esc(gn) + '"' + (gn === curGroup ? ' selected' : '') + '>' + esc(gn) + '</option>';
+        }).join('') + '<option value="__new__">＋ ' + esc(t('新建分组…')) + '</option>';
+        body = '<textarea class="src-paste" data-sfield="content" data-sid="' + esc(src.id) + '" rows="4" placeholder="' + esc(t('在此粘贴节点分享链接（vless://、ss://…）、Base64 订阅内容或 Clash YAML（proxies）。')) + '">' + esc(src.content || '') + '</textarea>' +
+          '<div class="src-config">' +
+            '<label class="src-config-field"><span>' + esc(t('分组')) + '</span><select class="src-group-sel" data-sgroup="' + esc(src.id) + '" aria-label="' + esc(t('导入到分组')) + '">' + groupOpts + '</select></label>' +
+            '<button type="button" class="btn sm src-detect-btn" data-sact="detect" data-sid="' + esc(src.id) + '"' + (src.detecting ? ' disabled' : '') + '>' + esc(src.detecting ? t('检测中…') : t('检测国家')) + '</button>' +
+          '</div>' +
+          '<div class="src-newgroup-row" data-newgroupfor="' + esc(src.id) + '" hidden>' +
+            '<input class="src-newgroup" placeholder="' + esc(t('新分组名')) + '" maxlength="80" autocomplete="off">' +
+            '<button type="button" class="btn sm primary" data-sact="applygroup" data-sid="' + esc(src.id) + '">' + esc(t('应用')) + '</button>' +
+            '<button type="button" class="btn sm ghost" data-sact="cancelgroup" data-sid="' + esc(src.id) + '">' + esc(t('取消')) + '</button>' +
+          '</div>';
       }
       return '<div class="source-card' + (src.collapsed ? ' collapsed' : '') + '" draggable="true" data-src="' + esc(src.id) + '">' +
         '<div class="source-head">' +
@@ -625,6 +673,9 @@
           } else if (src.content && src.content.trim() && live === 0) {
             hint.className = 'src-hint';
             hint.textContent = t('该粘贴源的本地节点已全部删除；修改粘贴内容可重新解析');
+          } else if (src.detectMsg) {
+            hint.className = 'src-hint ' + (src.detectOk ? 'ok' : 'err');
+            hint.textContent = src.detectMsg;
           } else { hint.className = 'src-hint'; hint.textContent = ''; }
         }
         total += live;
@@ -1849,6 +1900,49 @@
         toast(errTxt, false);
       });
     }
+    // 粘贴源：为缺少国家的节点自动定位（按服务器 IP/域名查询，Cloudflare 前置标为无法确定）
+    function detectSourceCountries(srcId) {
+      var src = findSource(srcId);
+      if (!src || src.kind !== 'paste') return;
+      var owned = state.nodes.filter(function (n) { return n.quickSourceId === srcId; });
+      if (!owned.length) { toast(t('请先粘贴内容解析出节点'), false); return; }
+      var unknownVals = ['', '未知', t('未知'), 'Unknown'];
+      var targets = owned.filter(function (n) { return unknownVals.indexOf(String(n.location || '').trim()) !== -1; });
+      if (!targets.length) { toast(t('没有需要检测的节点（都已有国家）'), true); return; }
+      if (src.detecting) return;
+      src.detecting = true;
+      delete src.detectMsg;
+      renderSources();
+      applyI18n($('sources'));
+      var byServer = {};
+      targets.forEach(function (n) { (byServer[n.server] = byServer[n.server] || []).push(n); });
+      var okN = 0, cdnN = 0, failN = 0;
+      var chain = Promise.resolve();
+      Object.keys(byServer).forEach(function (server) {
+        chain = chain.then(function () {
+          return lookupServerCountry(server).then(function (r) {
+            byServer[server].forEach(function (n) {
+              if (r.status === 'ok') { n.location = r.name; n.name = Core.buildNodeName(n); okN++; }
+              else if (r.status === 'cdn') cdnN++;
+              else failN++;
+            });
+          });
+        });
+      });
+      chain.then(function () {
+        src.detecting = false;
+        var m = t('检测完成：{0} 个已定位，{1} 个 CDN 前置无法确定，{2} 个失败', okN, cdnN, failN);
+        src.detectMsg = m;
+        src.detectOk = okN > 0;
+        if (!loadIssue) save();
+        renderSources(); renderPreview(); renderNodes(); renderYaml(); applyI18n($('sources'));
+        toast(m, okN > 0);
+      }).catch(function (e) {
+        src.detecting = false;
+        renderSources(); applyI18n($('sources'));
+        toast(t('检测失败：{0}', (e && e.message) || e), false);
+      });
+    }
     // 导入源
     $('add-url').addEventListener('click', function () {
       var list = ensureSources();
@@ -1863,7 +1957,7 @@
     });
     $('add-paste').addEventListener('click', function () {
       var list = ensureSources();
-      var src = { id: Core.uid(), kind: 'paste', content: '', collapsed: false };
+      var src = { id: Core.uid(), kind: 'paste', content: '', groupName: Core.ALL_GROUP, collapsed: false };
       list.push(src);
       state.settings.quickSources = list;
       if (!loadIssue) save();
@@ -1881,6 +1975,35 @@
       src[field] = e.target.value;
       scheduleSourceApply();
     });
+    // 粘贴源：切换目标分组（已存在分组立即应用；「新建分组…」展开行内输入框）
+    sourcesBox.addEventListener('change', function (e) {
+      var sel = e.target.closest && e.target.closest('.src-group-sel');
+      if (!sel) return;
+      var sid = sel.getAttribute('data-sgroup');
+      var src = findSource(sid);
+      if (!src) return;
+      if (sel.value === '__new__') {
+        var row = sourcesBox.querySelector('[data-newgroupfor="' + sid + '"]');
+        if (row) { row.hidden = false; var inp = row.querySelector('.src-newgroup'); if (inp) inp.focus(); }
+        return;
+      }
+      if (sourceDebounce) { clearTimeout(sourceDebounce); sourceDebounce = null; }
+      var gr = setSourceGroup(src, sel.value);
+      if (!gr.ok) { toast(gr.error, false); renderSources(); applyI18n($('sources')); return; }
+      if (!loadIssue) save();
+      refreshSourcesUI(true);
+      applyI18n($('sources'));
+      toast(t('分组已更新：{0}', gr.group), true);
+    });
+    sourcesBox.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      if (e.target.classList && e.target.classList.contains('src-newgroup')) {
+        e.preventDefault();
+        var row = e.target.closest('.src-newgroup-row');
+        var btn = row && row.querySelector('[data-sact="applygroup"]');
+        if (btn) btn.click();
+      }
+    });
     sourcesBox.addEventListener('click', function (e) {
       var btn = e.target.closest('button');
       if (!btn) return;
@@ -1894,6 +2017,23 @@
         applyI18n($('sources'));
       } else if (act === 'check') {
         checkSubscriptionSource(src.id);
+      } else if (act === 'detect') {
+        detectSourceCountries(src.id);
+      } else if (act === 'applygroup') {
+        if (sourceDebounce) { clearTimeout(sourceDebounce); sourceDebounce = null; }
+        var row = btn.closest('.src-newgroup-row');
+        var inp = row && row.querySelector('.src-newgroup');
+        var gname = inp ? inp.value.trim() : '';
+        if (!gname) { toast(t('请先填写新分组名'), false); if (inp) inp.focus(); return; }
+        var gr = setSourceGroup(src, gname);
+        if (!gr.ok) { toast(gr.error, false); return; }
+        if (!loadIssue) save();
+        refreshSourcesUI(true);
+        applyI18n($('sources'));
+        toast(t('分组已更新：{0}', gr.group), true);
+      } else if (act === 'cancelgroup') {
+        renderSources();
+        applyI18n($('sources'));
       } else if (act === 'del') {
         if (sourceDebounce) { clearTimeout(sourceDebounce); sourceDebounce = null; }
         var url = String(src.url || '').trim();
