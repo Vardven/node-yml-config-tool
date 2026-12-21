@@ -1431,7 +1431,13 @@ test('26.3 分流规则页界面：名称/标签/规则/顺序展示、顺序快
   assert.ok(render.indexOf('type="number"') !== -1 && render.indexOf('rule-order-input') !== -1, '所有规则都应显示可编辑顺序号');
   assert.ok(render.indexOf('data-ract="up"') !== -1 && render.indexOf('data-ract="down"') !== -1 && render.indexOf('rule-order-btns') !== -1, '应提供快捷上移/下移按钮');
   assert.ok(render.indexOf('rule-target-sel') !== -1 && render.indexOf('data-ract="del"') !== -1, '所有规则都应可改目标并可删除');
-  assert.ok(render.indexOf('rule-default-badge') !== -1 && render.indexOf('after-match') !== -1, '默认规则保留标识且 MATCH 之后规则高亮');
+  assert.ok(render.indexOf('after-match') !== -1, 'MATCH 之后规则高亮');
+  assert.ok(render.indexOf("rule-target-tag tone-' + ruleTargetTone(r.target)") !== -1, '目标策略标签应使用配色徽章样式');
+  assert.ok(render.indexOf("rule-tag rule-tag-input tone-' + ruleTagTone(info.tag)") !== -1, '应用标签应使用配色徽章样式');
+  assert.strictEqual(render.indexOf('rule-default-badge'), -1, '不再显示无用的「默认」标签');
+  assert.strictEqual(render.indexOf("esc(t('默认'))"), -1, '规则行不应再渲染默认徽章');
+  assert.ok(appSrc.indexOf('function ruleTargetTone(name)') !== -1 && appSrc.indexOf('function ruleTagTone(tag)') !== -1, '应有目标/标签配色函数');
+  assert.ok(appSrc.indexOf("'DIRECT': 'green'") !== -1 && appSrc.indexOf("'AI': 'violet'") !== -1 && appSrc.indexOf("'局域网': 'green'") !== -1, '配色表应覆盖常见目标与标签');
   assert.ok(render.indexOf('rule-order-static') === -1 && render.indexOf('rule-target-pill') === -1, '不应再有锁定样式的固定序号/静默目标');
   assert.strictEqual(render.indexOf("var orderBtns = r.builtin ? '' :"), -1, '默认规则不应跳过排序按钮');
   assert.strictEqual(render.indexOf("var delBtn = r.builtin ? '' :"), -1, '默认规则不应跳过删除按钮');
@@ -1442,25 +1448,31 @@ test('26.3 分流规则页界面：名称/标签/规则/顺序展示、顺序快
   assert.ok(events.indexOf('rule-order-input') !== -1 && events.indexOf('Core.moveRule(state.rules, from, want - 1)') !== -1, '顺序号 change 应调用 moveRule');
   assert.ok(events.indexOf('rule-tag-input') !== -1 && events.indexOf('state.rules[idx].tag = el.value.trim()') !== -1, '标签输入应保存到规则');
   assert.ok(events.indexOf('state.rules[idx].name = el.value.trim()') !== -1, '名称输入应保存到规则');
+  assert.ok(events.indexOf('state.rules[idx].target = el.value; save(); renderRules(); refreshPreviewOnly();') !== -1, '修改目标后应重渲染刷新配色标签');
   assert.ok(/Core\.moveRule\(state\.rules, i, i - 1\)/.test(events) && /Core\.moveRule\(state\.rules, i, i \+ 1\)/.test(events), '上下移应走 moveRule');
   assert.ok(events.indexOf('var insIdx = Core.customRuleInsertIndex(state.rules);') !== -1 && events.indexOf('state.rules.splice(insIdx, 0, newRule)') !== -1, '添加规则应插到局域网规则之后');
   assert.ok(events.indexOf("tag: $('rule-tag') ? $('rule-tag').value.trim() : ''") !== -1, '新规则应保存应用标签');
   // HTML / CSS
   assert.ok(htmlSrc.indexOf('id="rule-tag"') !== -1 && htmlSrc.indexOf('应用标签（可选）') !== -1, '添加规则表单应有应用标签输入');
   assert.ok(htmlSrc.indexOf('新添加的规则默认插在局域网规则之后') !== -1, '提示文案应说明默认插入位置');
-  ['.rule-info', '.rule-name', '.rule-tag-input', '.rule-order-input', '.rule-order-btns', '.rule-target-sel', '.rule-default-badge', '.rule-item.builtin-rule', '.rule-item.after-match'].forEach(function (sel) {
+  ['.rule-info', '.rule-name', '.rule-tag-input', '.rule-order-input', '.rule-order-btns', '.rule-target-sel', '.rule-target-tag',
+    '.rule-item.after-match', '.tone-blue', '.tone-green', '.tone-amber', '.tone-red', '.tone-violet', '.tone-teal', '.tone-slate'].forEach(function (sel) {
     assert.ok(cssSrc.indexOf(sel) !== -1, '缺少样式：' + sel);
   });
+  assert.ok(cssSrc.indexOf('color-mix(in srgb, var(--tag-fg)') !== -1 || cssSrc.indexOf('--tag-bg: color-mix') !== -1, '标签应使用半透明同色系徽章样式');
+  assert.ok(cssSrc.indexOf('border: 1px solid var(--tag-border)') !== -1, '分流策略标签应有同色描边');
   assert.strictEqual(cssSrc.indexOf('.rule-item.locked'), -1, '不应保留锁定样式');
   assert.strictEqual(cssSrc.indexOf('.rule-order-static'), -1, '不应保留固定序号样式');
+  assert.strictEqual(cssSrc.indexOf('.rule-default-badge'), -1, '不应保留无用的默认徽章样式');
+  assert.strictEqual(cssSrc.indexOf('.rule-item.builtin-rule'), -1, '默认规则与自定义规则应统一卡片背景');
   // 六种语言翻译
   var vm = require('vm');
   var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
   var keys = ['应用标签', '应用标签（可选）', '如 支付平台 / 新闻资讯', '如 Stripe（仅写入注释，方便辨认）',
-    '输入顺序号后按回车快速调整（1 在最前）', '内置默认规则，可自由调整',
-    '所有规则都可自由调整：「默认」标记表示出厂内置规则，名称、应用标签、目标策略组可直接修改，也能删除或用「顺序」数字框 / ↑↓ 调整位置（新添加的规则默认插在局域网规则之后）；点「恢复默认规则」可还原内置规则。规则按从上到下匹配，MATCH 是兜底规则，导出时会自动忽略排在它之后的规则。'];
+    '输入顺序号后按回车快速调整（1 在最前）',
+    '所有规则都可自由调整：名称、应用标签、目标策略组可直接修改，也能删除或用「顺序」数字框 / ↑↓ 调整位置（新添加的规则默认插在局域网规则之后）；点「恢复默认规则」可还原内置规则。规则按从上到下匹配，MATCH 是兜底规则，导出时会自动忽略排在它之后的规则。'];
   ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
     ctx.window.i18nSetLang(lang);
     keys.forEach(function (k) {
