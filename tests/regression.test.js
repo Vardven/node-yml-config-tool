@@ -1553,6 +1553,25 @@ test('27.1 检测不了的 Cloudflare 前置节点地点记为 CF，网页端不
 });
 
 // ---------------------------------------------------------------------------
+// 29) 规则卡片各列对齐：名称列自适应、应用标签固定列且宽度一致
+// ---------------------------------------------------------------------------
+test('29.1 应用标签统一在固定列内并等宽，名称超长省略不挤动标签', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var cssSrc = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  var rStart = appSrc.indexOf('function renderRules()');
+  var rEnd = appSrc.indexOf('function syncRuleType()', rStart);
+  var render = appSrc.slice(rStart, rEnd);
+  assert.ok(/\.rule-head\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+88px/.test(cssSrc), '桌面端表头应为「名称自适应 + 88px 标签列」网格');
+  assert.ok(/@media \(max-width: 720px\)[\s\S]*?\.rule-head\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+86px/.test(cssSrc), '移动端标签列应固定 86px');
+  assert.ok(/\.rule-list \.rule-tag-input\s*\{[^}]*width:\s*100%\s*!important/.test(cssSrc), '标签输入应撑满固定列（等宽胶囊）');
+  assert.ok(/\.rule-list \.rule-name\s*\{[^}]*max-width:\s*100%/.test(cssSrc), '名称应限制在名称列内，不挤动标签列');
+  assert.ok(render.indexOf('rule-tag rule-tag-input tone-') !== -1, '标签仍按配色渲染');
+  assert.strictEqual(/class="rule-tag rule-tag-input[^"]*"[^>]*style="width:/.test(render), false, '标签不应再使用内容自适应宽度');
+  assert.strictEqual(/class="rule-name rule-name-input"[^>]*style="width:/.test(render), true, '名称保留内容自适应宽度（受 max-width 限制）');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
