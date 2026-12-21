@@ -22,6 +22,8 @@
   var routingView = 'groups';
   var activeTab = 'generate';
   var quickParsed = {};
+  var subNodesCache = {};  // url → { cands, errs }：本次会话检测到的订阅节点（节点管理只读展示）
+  var openSubNodes = {};   // url → bool：节点管理里订阅节点清单是否展开
   var dragInfo = null;
   var sourceDebounce = null;
   var subCandidates = [];
@@ -314,7 +316,12 @@
               g.options.map(function (o) { return '<span class="chip-soft">' + esc(o) + '</span>'; }).join('') + '</div>';
           }
           (g.providerNotes || []).forEach(function (note) { body += '<div class="hint">' + esc(t(note)) + '</div>'; });
-          if (g.kind === 'subscription') body += '<div class="hint">' + esc(t('节点由订阅提供，导出后在 Clash 客户端中加载。')) + '</div>';
+          if (g.kind === 'subscription') {
+            body += '<div class="hint">' + esc(t('节点由订阅提供，导出后在 Clash 客户端中加载。')) + '</div>';
+            var chk = subCheckByName(g.name);
+            if (chk && chk.ok) body += '<div class="hint">' + esc(t('已检测：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '')) + '</div>';
+            else if (chk && !chk.ok) body += '<div class="hint">' + esc(chk.error || t('订阅无效')) + '</div>';
+          }
           if (!body) body = '<div class="hint">' + esc(t('暂无可显示的节点')) + '</div>';
           return '<div class="gcard' + (open ? ' open' : '') + '" draggable="true" data-gname="' + esc(g.name) + '">' +
             '<div class="ghead" data-gtoggle="' + esc(g.name) + '">' +
@@ -339,7 +346,8 @@
         html += '<div class="pnode-row" draggable="true" data-pnode="' + esc(n.id) + '">' +
           '<span class="drag-handle" title="' + esc(t('拖动调整节点顺序')) + '" aria-hidden="true">⋮⋮</span>' +
           '<span class="pnode-name">' + esc(Core.buildNodeName(n)) + '</span>' +
-          '<span class="proto proto-' + esc(String(n.type || '').toLowerCase()) + '">' + esc(n.type || '') + '</span></div>';
+          '<span class="proto proto-' + esc(String(n.type || '').toLowerCase()) + '">' + esc(n.type || '') + '</span>' +
+          '<button type="button" class="icon-btn xs danger pnode-del" data-pdel="' + esc(n.id) + '" draggable="false" title="' + esc(t('删除')) + '" aria-label="' + esc(t('删除')) + '">✕</button></div>';
       });
       if (!state.nodes.length) html += '<div class="empty-mini">' + esc(t('还没有节点：在右侧粘贴分享链接或订阅内容，或添加订阅链接')) + '</div>';
       nodeList.innerHTML = html;
@@ -470,6 +478,8 @@
       src.nameErr = '';
       var url = String(src.url || '').trim();
       var nameInput = String(src.name || '').trim();
+      // 订阅链接变化后，旧的检测结果作废
+      if (src.check && src.check.url !== url) src.check = null;
       if (!url) {
         if (src.subId) {
           state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
@@ -576,6 +586,7 @@
           '<span class="src-title">' + esc(title) + '</span>' +
           '<span class="badge" data-badge="' + esc(src.id) + '"></span>' +
           '<div class="src-actions">' +
+            (isUrl ? '<button type="button" class="btn sm src-check-btn" data-sact="check" data-sid="' + esc(src.id) + '"' + (src.checking ? ' disabled' : '') + '>' + esc(src.checking ? t('检测中…') : t('检测')) + '</button>' : '') +
             '<button type="button" class="icon-btn xs" data-sact="up" data-sid="' + esc(src.id) + '" title="' + esc(t('上移')) + '" aria-label="' + esc(t('上移')) + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
             '<button type="button" class="icon-btn xs" data-sact="down" data-sid="' + esc(src.id) + '" title="' + esc(t('下移')) + '" aria-label="' + esc(t('下移')) + '"' + (idx === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
             '<button type="button" class="icon-btn xs" data-sact="collapse" data-sid="' + esc(src.id) + '" title="' + esc(t('折叠/展开')) + '" aria-label="' + esc(t('折叠/展开')) + '">' + (src.collapsed ? '▸' : '▾') + '</button>' +
@@ -598,34 +609,49 @@
         var info = quickParsed[src.id];
         if (!info) {
           var p = parsePasted(src.content);
-          var owned = state.nodes.filter(function (n) { return n.quickSourceId === src.id; }).length;
-          info = { parsed: owned || p.cands.length, hasProviders: p.hasProviders };
+          var owned0 = state.nodes.filter(function (n) { return n.quickSourceId === src.id; }).length;
+          info = { parsed: owned0 || p.cands.length, hasProviders: p.hasProviders };
         }
+        // 以当前实际存活的本地节点数为准（在节点管理 / 预览里删除节点后徽章同步变化）
+        var live = state.nodes.filter(function (n) { return n.quickSourceId === src.id; }).length;
         if (badge) {
-          if (info.parsed > 0) { badge.className = 'badge ok'; badge.textContent = t('{0} 节点', info.parsed); }
+          if (live > 0) { badge.className = 'badge ok'; badge.textContent = t('{0} 节点', live); }
           else { badge.className = 'badge'; badge.textContent = ''; }
         }
         if (hint) {
-          if (src.content && src.content.trim() && info.parsed === 0 && !info.hasProviders) {
+          if (src.content && src.content.trim() && live === 0 && !info.hasProviders && !info.parsed) {
             hint.className = 'src-hint err';
             hint.textContent = t('没有解析到节点（请粘贴分享链接、Base64 订阅内容或 Clash YAML 的 proxies）');
+          } else if (src.content && src.content.trim() && live === 0) {
+            hint.className = 'src-hint';
+            hint.textContent = t('该粘贴源的本地节点已全部删除；修改粘贴内容可重新解析');
           } else { hint.className = 'src-hint'; hint.textContent = ''; }
         }
-        total += info.parsed || 0;
+        total += live;
         if (info.hasProviders) anyProviders = true;
       } else {
         var nameEl = document.querySelector('[data-sfield="name"][data-sid="' + src.id + '"]');
         if (nameEl && document.activeElement !== nameEl && nameEl.value !== String(src.name || '')) nameEl.value = src.name || '';
+        var url = String(src.url || '').trim();
+        var chk = src.check && src.check.url === url ? src.check : null;
         if (badge) {
           if (src.nameErr) { badge.className = 'badge warn'; badge.textContent = t('名称无效'); }
           else if (src.err) { badge.className = 'badge warn'; badge.textContent = t('链接无效'); }
+          else if (chk && chk.ok) { badge.className = 'badge ok'; badge.textContent = t('有效 · {0} 节点', chk.count); }
+          else if (chk && !chk.ok) { badge.className = 'badge warn'; badge.textContent = t('订阅无效'); }
           else if (src.subId) { badge.className = 'badge info'; badge.textContent = t('订阅源'); }
           else { badge.className = 'badge'; badge.textContent = ''; }
         }
         if (hint) {
           var errTxt = src.nameErr || src.err;
           if (errTxt) { hint.className = 'src-hint err'; hint.textContent = errTxt; }
-          else { hint.className = 'src-hint'; hint.textContent = ''; }
+          else if (chk && chk.ok) {
+            hint.className = 'src-hint ok';
+            hint.textContent = t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + new Date(chk.at).toLocaleTimeString();
+          } else if (chk && !chk.ok) {
+            hint.className = 'src-hint err';
+            hint.textContent = chk.error || t('订阅无效');
+          } else { hint.className = 'src-hint'; hint.textContent = ''; }
         }
       }
     });
@@ -780,7 +806,66 @@
     var info = $('batch-info');
     if (info) info.textContent = n ? t('已选 {0} 个', n) : '';
   }
+  // 生成页里的订阅源（已填写链接的）对应的检测结果 / 节点清单
+  function urlSources() {
+    return ensureSources().filter(function (s) { return s.kind === 'url' && String(s.url || '').trim(); });
+  }
+  function subCheckByName(name) {
+    var list = urlSources();
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      var sub = s.subId ? (state.subscriptions || []).filter(function (x) { return x.id === s.subId; })[0] : null;
+      var nm = (sub && sub.name) || s.name || Core.autoSubName(String(s.url || '').trim()) || '';
+      if (nm === name && s.check && s.check.url === String(s.url || '').trim()) return s.check;
+    }
+    return null;
+  }
+  function subNodeLabel(c) {
+    var parts = [c.location || t('未知'), c.server, String(c.port)];
+    return parts.join('|');
+  }
+  function renderSubNodesSection() {
+    var sec = $('sub-nodes-section');
+    var box = $('sub-node-list');
+    if (!sec || !box) return;
+    var list = urlSources();
+    if (!list.length) { sec.hidden = true; box.innerHTML = ''; return; }
+    sec.hidden = false;
+    var cntEl = $('sub-nodes-count');
+    if (cntEl) cntEl.textContent = t('{0} 个订阅', list.length);
+    box.innerHTML = list.map(function (src) {
+      var url = String(src.url || '').trim();
+      var sub = src.subId ? (state.subscriptions || []).filter(function (x) { return x.id === src.subId; })[0] : null;
+      var title = (sub && sub.name) || src.name || Core.autoSubName(url) || url;
+      var chk = src.check && src.check.url === url ? src.check : null;
+      var cache = subNodesCache[url];
+      var badgeHtml = chk
+        ? (chk.ok ? '<span class="badge ok">' + esc(t('有效 · {0} 节点', chk.count)) + '</span>'
+                  : '<span class="badge warn">' + esc(t('订阅无效')) + '</span>')
+        : '<span class="badge">' + esc(t('未检测')) + '</span>';
+      var hasNodes = !!(cache && cache.cands && cache.cands.length);
+      var open = !!openSubNodes[url] && hasNodes;
+      var note = '';
+      if (chk && chk.ok) note = '<p class="src-hint ok">' + esc(t('订阅有效：共 {0} 个节点', chk.count) + (chk.types ? '（' + chk.types + '）' : '') + ' · ' + new Date(chk.at).toLocaleTimeString()) + '</p>';
+      else if (chk && !chk.ok) note = '<p class="src-hint err">' + esc(chk.error || t('订阅无效')) + '</p>';
+      var nodesHtml = '';
+      if (open) {
+        nodesHtml = '<div class="sub-node-list">' + cache.cands.map(function (c) {
+          return '<div class="sub-node-row"><span class="proto proto-' + esc(String(c.type || '').toLowerCase()) + '">' + esc(c.type || '') + '</span><span class="nm" title="' + esc(subNodeLabel(c)) + '">' + esc(subNodeLabel(c)) + '</span></div>';
+        }).join('') + '</div>';
+      }
+      return '<div class="sub-card">' +
+        '<div class="sub-card-head"><strong class="sub-card-name">' + esc(title) + '</strong>' + badgeHtml +
+        '<span class="sub-card-actions">' +
+          '<button type="button" class="btn sm" data-subcheck="' + esc(src.id) + '"' + (src.checking ? ' disabled' : '') + '>' + esc(src.checking ? t('检测中…') : t('检测')) + '</button>' +
+          (hasNodes ? '<button type="button" class="btn sm ghost" data-subtoggle="' + esc(url) + '">' + esc(open ? t('收起节点') : t('查看节点')) + '</button>' : '') +
+        '</span></div>' +
+        '<div class="sub-card-url">' + esc(url) + '</div>' + note + nodesHtml +
+        '</div>';
+    }).join('');
+  }
   function renderNodes() {
+    renderSubNodesSection();
     var list = filteredNodeList();
     $('node-count').textContent = t('共 {0} 个节点', state.nodes.length) + (list.length !== state.nodes.length ? t('，筛选后 {0} 个', list.length) : '');
     $('node-empty').style.display = state.nodes.length ? 'none' : 'flex';
@@ -788,9 +873,13 @@
       var name = Core.buildNodeName(n);
       var order = state.nodes.indexOf(n) + 1;
       var proto = String(n.type || '').toLowerCase();
+      var origin = '';
+      if (n.quickSourceId) origin = '<span class="node-origin">' + esc(t('粘贴源')) + '</span>';
+      else if (n.originSubUrl) origin = '<span class="node-origin">' + esc(t('订阅导入')) + '</span>';
       return '<div class="node-row" data-node-id="' + esc(n.id) + '">' +
         '<input type="checkbox" class="node-check" data-id="' + esc(n.id) + '"' + (selectedNodeIds[n.id] ? ' checked' : '') + ' aria-label="' + esc(t('选择')) + '">' +
         '<span class="proto proto-' + esc(proto) + '">' + esc(n.type || '') + '</span>' +
+        origin +
         '<strong class="node-name" title="' + esc(name) + '">' + esc(name) + '</strong>' +
         '<span class="node-order">#' + order + '</span>' +
         '<div class="node-actions">' +
@@ -1002,7 +1091,11 @@
   function importCandidates(cands, parseErrs, out) {
     var added = 0, dupCount = 0, suffixCount = 0, skipped = (parseErrs || []).slice();
     cands.forEach(function (c) {
-      var res = Core.addNode(state, { groupName: c.groupName || Core.ALL_GROUP, location: c.location || t('未知'), type: c.type, server: c.server, port: c.port, details: c.details });
+      var res = Core.addNode(state, {
+        groupName: c.groupName || Core.ALL_GROUP, location: c.location || t('未知'),
+        type: c.type, server: c.server, port: c.port, details: c.details,
+        quickSourceId: c.quickSourceId, originSubUrl: c.originSubUrl
+      });
       if (res.ok) { added++; if (res.suffixed) suffixCount++; } else if (res.dup) dupCount++; else skipped.push(res.error);
     });
     save(); renderAll();
@@ -1060,6 +1153,9 @@
       var idDup = others.some(function (n) { return n.groupName === node.groupName && Core.nodeIdentity(n) === Core.nodeIdentity(node); });
       if (idDup) { msg(out, t('节点重复：该分组里已有相同节点'), false); return; }
       node.id = editingNodeId;
+      // 编辑节点时保留来源关联（粘贴源 / 订阅导入），避免之后删除来源时漏删或来源徽章计数不同步
+      if (state.nodes[idx].quickSourceId) node.quickSourceId = state.nodes[idx].quickSourceId;
+      if (state.nodes[idx].originSubUrl) node.originSubUrl = state.nodes[idx].originSubUrl;
       state.nodes[idx] = node;
       if (state.groups.indexOf(node.groupName) === -1) state.groups.push(node.groupName);
       editingNodeId = null;
@@ -1659,6 +1755,19 @@
         toast(t('节点顺序已更新'), true);
       }
     });
+    // 预览节点行内删除：与节点管理共用同一份 state.nodes，删除后两处即时同步
+    $('preview-node-list').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-pdel]');
+      if (!btn) return;
+      var id = btn.getAttribute('data-pdel');
+      var node = state.nodes.filter(function (n) { return n.id === id; })[0];
+      if (!node) return;
+      if (!confirm(t('删除节点 {0}？', Core.buildNodeName(node)))) return;
+      state.nodes = state.nodes.filter(function (n) { return n.id !== id; });
+      delete selectedNodeIds[id];
+      save(); renderAll();
+      toast(t('已删除节点'), true);
+    });
 
     // 预览底部动作
     $('download-yaml-btn').addEventListener('click', function () {
@@ -1694,6 +1803,52 @@
       }).then(function () { btn.disabled = false; }, function () { btn.disabled = false; });
     });
 
+    // 检测订阅链接：拉取并解析订阅内容，记录有效性 / 节点数 / 协议分布（生成页与节点管理共用）
+    function checkSubscriptionSource(srcId) {
+      var src = findSource(srcId);
+      if (!src || src.kind !== 'url') return;
+      var url = String(src.url || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) { toast(t('请先填写有效的订阅链接'), false); return; }
+      if (src.checking) return;
+      src.checking = true;
+      renderSources();
+      renderSubNodesSection();
+      applyI18n($('sources'));
+      applyI18n($('pane-nodes'));
+      function finish() {
+        src.checking = false;
+        if (!loadIssue) save();
+        renderSources();
+        renderSubNodesSection();
+        renderPreview();
+        applyI18n($('sources'));
+        applyI18n($('pane-nodes'));
+      }
+      fetchSubscription(url).then(function (content) {
+        var parsed = parsePasted(content);
+        if (!parsed.cands.length) {
+          var noNodes = t('订阅无效：未解析到节点');
+          src.check = { url: url, ok: false, count: 0, types: '', at: Date.now(), error: noNodes };
+          delete subNodesCache[url];
+          openSubNodes[url] = false;
+          finish();
+          toast(noNodes, false);
+          return;
+        }
+        var typesTxt = subTypeBreakdown(parsed.cands);
+        src.check = { url: url, ok: true, count: parsed.cands.length, types: typesTxt, at: Date.now(), error: '' };
+        subNodesCache[url] = { cands: parsed.cands, errs: parsed.errs };
+        finish();
+        toast(t('订阅有效：共 {0} 个节点', parsed.cands.length), true);
+      }).catch(function (e) {
+        var errTxt = t('订阅无效：拉取失败（{0}）', (e && e.message) || 'network error');
+        src.check = { url: url, ok: false, count: 0, types: '', at: Date.now(), error: errTxt };
+        delete subNodesCache[url];
+        openSubNodes[url] = false;
+        finish();
+        toast(errTxt, false);
+      });
+    }
     // 导入源
     $('add-url').addEventListener('click', function () {
       var list = ensureSources();
@@ -1737,11 +1892,26 @@
         if (!loadIssue) save();
         renderSources();
         applyI18n($('sources'));
+      } else if (act === 'check') {
+        checkSubscriptionSource(src.id);
       } else if (act === 'del') {
-        if (!confirm(t('删除这个节点源？'))) return;
         if (sourceDebounce) { clearTimeout(sourceDebounce); sourceDebounce = null; }
+        var url = String(src.url || '').trim();
+        var extra = 0;
+        if (src.kind === 'url' && url) extra = state.nodes.filter(function (n) { return n.originSubUrl === url; }).length;
+        if (src.kind === 'paste') extra = state.nodes.filter(function (n) { return n.quickSourceId === src.id; }).length;
+        var ask = src.kind === 'url'
+          ? (extra ? t('删除这个订阅源？将同时删除从该订阅导入的 {0} 个本地节点', extra) : t('删除这个节点源？'))
+          : (extra ? t('删除这个粘贴节点源？其解析出的 {0} 个本地节点会一并删除', extra) : t('删除这个节点源？'));
+        if (!confirm(ask)) return;
         if (src.kind === 'url' && src.subId) {
           state.subscriptions = (state.subscriptions || []).filter(function (s) { return s.id !== src.subId; });
+        }
+        if (src.kind === 'url' && url) {
+          // 订阅源删除：同步清掉从该订阅地址导入的本地节点与检测缓存
+          delete subNodesCache[url];
+          delete openSubNodes[url];
+          state.nodes = state.nodes.filter(function (n) { return n.originSubUrl !== url; });
         }
         if (src.kind === 'paste') {
           state.nodes = state.nodes.filter(function (n) { return n.quickSourceId !== src.id; });
@@ -1834,6 +2004,17 @@
       if (!cb) return;
       if (cb.checked) selectedNodeIds[cb.dataset.id] = true; else delete selectedNodeIds[cb.dataset.id];
       updateBatchBar();
+    });
+    $('sub-node-list').addEventListener('click', function (e) {
+      var btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.hasAttribute('data-subcheck')) { checkSubscriptionSource(btn.getAttribute('data-subcheck')); return; }
+      if (btn.hasAttribute('data-subtoggle')) {
+        var u = btn.getAttribute('data-subtoggle');
+        openSubNodes[u] = !openSubNodes[u];
+        renderSubNodesSection();
+        applyI18n($('sub-nodes-section'));
+      }
     });
     $('batch-all-btn').addEventListener('click', function () {
       filteredNodeList().forEach(function (n) { selectedNodeIds[n.id] = true; });
@@ -1950,7 +2131,10 @@
       return cands.map(function (c) {
         var g = c.groupName;
         if (pending && pending.target && c.groupName === pending.target) g = target;
-        return Object.assign({}, c, { groupName: g });
+        var extra = {};
+        // 从订阅链接导入的本地节点记住来源订阅地址，删除该订阅源时可一并清理
+        if (pending && pending.mode === 'url' && pending.url) extra.originSubUrl = pending.url;
+        return Object.assign({}, c, { groupName: g }, extra);
       });
     }
     $('import-content-btn').addEventListener('click', function () {
@@ -1975,7 +2159,7 @@
         fetchSubscription(url).then(function (content) {
           var built = buildCandidates(content, target);
           if (!built.cands.length) { msg(out, t('订阅无效：未解析到节点'), false); return; }
-          doImport(null, built.cands, built.errs);
+          doImport({ mode: 'url', url: url, target: target }, built.cands, built.errs);
         }).catch(function (e) {
           msg(out, t('订阅无效：拉取失败（{0}）', (e && e.message) || 'network error'), false);
         });
