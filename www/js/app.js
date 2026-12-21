@@ -243,13 +243,23 @@
   }
 
   // ================================================================== 预览
-  var GROUP_ICONS = {
-    '默认代理': '🚀', '手动选择': '🎯', '直连': '🇨🇳', 'AdBlock': '🛡️', 'AI': '🤖', 'YouTube': '▶️', 'FCM': '📲',
-    'Google': '🔍', 'Telegram': '✈️', 'GitHub': '🐙', 'Microsoft': '🪟', 'Apple': '🍎', 'Steam': '🎮', 'TikTok': '🎵',
-    'Twitter': '🐦', 'Meta': '🌐', 'Netflix': '🎬', 'Crypto': '₿', '其他节点': '🌍',
-    '香港': '🇭🇰', '日本': '🇯🇵', '美国': '🇺🇸', '新加坡': '🇸🇬', '台湾': '🇹🇼', '德国': '🇩🇪', '英国': '🇬🇧',
-    '韩国': '🇰🇷', '澳大利亚': '🇦🇺', '瑞士': '🇨🇭', '荷兰': '🇳🇱'
+  // 地区 / 直连组图标：不再用国旗 emoji（Windows 桌面端与网页会退化成 CN/HK 字母），
+  // 改用随应用打包的 Qure 国旗 SVG（www/assets/flags），离线、桌面端、网页版、移动端表现一致。
+  var GROUP_FLAGS = {
+    '直连': 'cn', '香港': 'hk', '日本': 'jp', '美国': 'us', '新加坡': 'sg',
+    '台湾': 'cn', '德国': 'de', '英国': 'gb', '韩国': 'kr', '澳大利亚': 'au',
+    '瑞士': 'ch', '荷兰': 'nl'
   };
+  var GROUP_ICONS = {
+    '默认代理': '🚀', '手动选择': '🎯', 'AdBlock': '🛡️', 'AI': '🤖', 'YouTube': '▶️', 'FCM': '📲',
+    'Google': '🔍', 'Telegram': '✈️', 'GitHub': '🐙', 'Microsoft': '🪟', 'Apple': '🍎', 'Steam': '🎮', 'TikTok': '🎵',
+    'Twitter': '🐦', 'Meta': '🌐', 'Netflix': '🎬', 'Crypto': '₿', '其他节点': '🌍'
+  };
+  function groupIconHtml(name) {
+    var code = GROUP_FLAGS[name];
+    if (code) return '<img class="gflag" src="assets/flags/' + code + '.svg" alt="" draggable="false">';
+    return GROUP_ICONS[name] || '📦';
+  }
   var PREVIEW_FILTERS = [
     { id: 'all', label: '全部' },
     { id: 'core', label: '核心' },
@@ -305,7 +315,7 @@
       } else {
         box.innerHTML = shown.map(function (g) {
           var open = !!openGroups[g.name];
-          var icon = GROUP_ICONS[g.name] || '📦';
+          var icon = groupIconHtml(g.name);
           var body = '';
           if (g.nodes && g.nodes.length) {
             body += '<div class="row-label">' + esc(t('成员节点')) + '</div><div class="chips">' +
@@ -1268,7 +1278,7 @@
         var open = !!openPolicy[pg.name];
         return '<div class="entity-card">' +
           '<div class="entity-head">' +
-            '<div class="entity-title"><span class="gicon" aria-hidden="true">' + (GROUP_ICONS[pg.name] || '📦') + '</span><strong>' + esc(pg.name) + '</strong><span class="badge">' + esc(t('{0} 个节点', members.length)) + '</span></div>' +
+            '<div class="entity-title"><span class="gicon" aria-hidden="true">' + groupIconHtml(pg.name) + '</span><strong>' + esc(pg.name) + '</strong><span class="badge">' + esc(t('{0} 个节点', members.length)) + '</span></div>' +
             '<div class="entity-actions"><button type="button" class="btn sm ghost" data-pact="view" data-name="' + esc(pg.name) + '">' + esc(open ? t('收起') : t('查看节点')) + '</button></div>' +
           '</div>' +
           (open ? '<div class="member-list">' + (members.length ? members.map(function (n) { return '<span class="node-chip">' + esc(Core.buildNodeName(n)) + '</span>'; }).join('') : '<span class="hint">' + esc(t('暂无节点')) + '</span>') + '</div>' : '') +

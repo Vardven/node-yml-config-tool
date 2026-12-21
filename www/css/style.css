@@ -320,7 +320,8 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
 .gcard.drop-before { box-shadow: 0 -3px 0 0 var(--primary); }
 .gcard.drop-after { box-shadow: 0 3px 0 0 var(--primary); }
 .ghead { display: flex; align-items: center; gap: 8px; padding: 9px 11px; cursor: pointer; user-select: none; min-width: 0; }
-.gicon { width: 24px; height: 24px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; }
+.gicon { width: 24px; height: 24px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; overflow: hidden; }
+.gicon .gflag { width: 18px; height: 18px; display: block; border-radius: 4px; object-fit: contain; pointer-events: none; user-select: none; }
 .gname { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .gmeta { margin-left: auto; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52%; text-align: right; }
 .gchev { color: var(--text-3); font-size: 11px; transition: transform .18s var(--ease); flex: none; }
