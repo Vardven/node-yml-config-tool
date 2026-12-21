@@ -1660,9 +1660,9 @@ test('30.1 站点域名直连规则插在局域网后、已覆盖不重复、模
   });
 });
 // ---------------------------------------------------------------------------
-// 31) 应用图标与测试运行图标统一（非蓝底 Y 占位图标）
+// 31) 应用图标：小猫 + 左耳蝴蝶结 + Y 铃铛的矢量设计（ICO/PNG/SVG/maskable 同源一致）
 // ---------------------------------------------------------------------------
-test('31.1 桌面/网页应用图标统一为原子图案：ico/png/svg 一致且窗口与打包配置生效', function () {
+test('31.1 小猫应用图标：矢量 SVG、ICO/PNG 一致、maskable 不透明且窗口与打包配置生效', function () {
   var root = path.join(__dirname, '..');
   var ico = fs.readFileSync(path.join(root, 'build', 'icon.ico'));
   var png = fs.readFileSync(path.join(root, 'www', 'icon.png'));
@@ -1695,11 +1695,27 @@ test('31.1 桌面/网页应用图标统一为原子图案：ico/png/svg 一致�
   assert.strictEqual(png[25], 6, 'www/icon.png 应为 RGBA');
   assert.strictEqual(big.readUInt32BE(16), 1024, 'build/icon.png 宽度');
   assert.strictEqual(big.readUInt32BE(20), 1024, 'build/icon.png 高度');
-  // www/icon.svg 内嵌同一份 PNG，不再是蓝底 Y 占位图
-  var m = /href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(svg);
-  assert.ok(m, 'icon.svg 应内嵌 PNG 图标');
-  assert.ok(Buffer.from(m[1], 'base64').equals(png), 'icon.svg 内嵌图标应与 www/icon.png 一致');
+  // www/icon.svg：纯矢量设计（白猫剪影 + 左耳粉色蝴蝶结 + 粉底白 Y 铃铛），无内嵌位图与旧 Y 占位
+  assert.strictEqual(svg.indexOf('<image'), -1, 'icon.svg 应为纯矢量，不内嵌位图');
+  assert.strictEqual(svg.indexOf('data:image'), -1, 'icon.svg 不应包含 data:image');
   assert.strictEqual(svg.indexOf('>Y<'), -1, '不再使用蓝底 Y 占位图');
+  ['#6F9BFF', '#A68BFF', '#FF8FB8', '#F2609E', '#FFFFFF'].forEach(function (c) {
+    assert.ok(svg.indexOf(c) !== -1, '缺少配色 ' + c);
+  });
+  assert.ok(svg.indexOf('fill="url(#bg)"') !== -1 && svg.indexOf('rx="228"') !== -1, '应为圆角渐变背景');
+  assert.ok(svg.indexOf('M512 812') !== -1, '应含猫头 + 耳朵的一体剪影');
+  assert.ok(svg.indexOf('M485 783L512 814L539 783M512 814V837') !== -1, '铃铛内应有 Y（YML）标识');
+  assert.ok(svg.indexOf('rotate(-18)') !== -1 && svg.indexOf('fill="#FF8FB8"') !== -1, '左耳应有粉色蝴蝶结');
+  // maskable 版本：满版渐变背景（无圆角透明角），512 PNG 不透明 RGB
+  var msvg = fs.readFileSync(path.join(root, 'www', 'icon-maskable.svg'), 'utf8');
+  assert.ok(msvg.indexOf('<rect x="0" y="0" width="1024" height="1024" fill="url(#bg)"/>') !== -1, 'maskable SVG 应为满版背景');
+  var mpng = fs.readFileSync(path.join(root, 'www', 'icon-maskable.png'));
+  assert.strictEqual(mpng.readUInt32BE(16), 512, 'icon-maskable.png 宽度');
+  assert.strictEqual(mpng.readUInt32BE(20), 512, 'icon-maskable.png 高度');
+  assert.strictEqual(mpng[25], 2, 'icon-maskable.png 应为不透明 RGB');
+  var manifest = JSON.parse(fs.readFileSync(path.join(root, 'www', 'manifest.webmanifest'), 'utf8'));
+  assert.ok(manifest.icons.some(function (i) { return i.purpose === 'maskable' && i.src === 'icon-maskable.png' && i.sizes === '512x512'; }), 'PWA maskable 图标应指向 512 不透明 PNG');
+  assert.ok(manifest.icons.some(function (i) { return i.purpose === 'any' && i.src === 'icon.svg'; }), 'PWA 普通图标应指向矢量 icon.svg');
   // 窗口图标与打包图标路径
   var wStart = mainSrc.indexOf('const winOpts = {');
   var wEnd = mainSrc.indexOf('};', wStart);

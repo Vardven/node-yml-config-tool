@@ -6,25 +6,16 @@
 
 ## [Unreleased] — 2026-12-21
 
-### 桌面 / 网页应用图标统一为测试运行时的原子图案（替换蓝底 Y 占位图标）
+### 原创应用图标：蓝紫渐变底 + 白猫剪影 + 左耳粉色蝴蝶结 + Y 铃铛
 
-- **问题**：正式版 Windows 安装包使用 `build/icon.png`（蓝底白色 Y 占位图）；开发/测试运行时 Electron 任务栏显示的是原子轨道图标（黑圆底 + 浅蓝轨道，即测试时电脑弹出的图标），两者不一致。
-- **修复**：
-  - 新增 `build/icon.ico`（16/32/48/256 四尺寸，256 为 PNG 压缩条目），`package.json` 显式指定 `build.win.icon = build/icon.ico`、`build.mac.icon = build/icon.png`；
-  - `build/icon.png` 更新为同图案 1024×1024（RGBA，供 macOS / Linux 打包）；
-  - `www/icon.png`（256×256，与 ICO 内 256 图标字节一致）用作 BrowserWindow 图标，`electron/main.js` 的 `winOpts` 增加 `icon: path.join(__dirname, '..', 'www', 'icon.png')`，开发模式与非 Windows 平台任务栏图标也保持一致；
-  - `www/icon.svg` 改为内嵌该 PNG 的自包含 SVG（不再含 `>Y<` 占位图），网页 favicon 与 PWA 清单图标同步更新。
-- **验证**：回归测试新增 31.1（ICO 目录与四尺寸、256 条目 PNG 与 `www/icon.png` 字节一致、PNG 256/1024 尺寸与 RGBA、`icon.svg` 内嵌同源且无 Y 占位、`winOpts` 图标路径、`package.json` win/mac 图标配置、favicon 引用），共 **70 项**全部通过。
-- **说明**：此前测试时任务栏显示的原子图标是 Electron 开发运行时的默认图标；本次将其图案作为正式图标统一到安装包、窗口与网页，旧版 Windows 任务栏若缓存旧图标，覆盖安装后取消固定再重新固定（或重启资源管理器）即可刷新。
-
-
-### 网页版自动补「订阅站点直连」规则，修复客户端开代理时订阅链接导入报 TLS 握手失败
-
-- **背景**：Bettbox 等客户端在 VPN 开启时会把订阅拉取请求交给本机内核 `mixed-port` 转发（`BettboxHttpOverrides.handleFindProxy`）；若当前配置的节点失效或规则命中拦截，导入/更新 `https://yml.708808.xyz/s/<id>?k=<key>` 短链会报 `HandshakeException: Connection terminated during handshake`。实测短链记录与 Worker 返回 YAML 均正常（`POST /api/sub` + `GET /s/<id>?k=` 200）。
-- **新增 `Core.insertSubHostRule(rules, host)`**：在开头连续的局域网规则（`private` / `private_ip`）之后、其它规则之前插入 `DOMAIN,<host>,DIRECT`（`name: 订阅站点直连`、`tag: 订阅`、`auto: true`、`builtin: false`）；域名规范化为小写并校验合法性（拒绝 localhost / IP / 非法字符）；已存在 `DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` 覆盖时返回 `added: false` 不重复添加。
-- **网页版自动接入（`www/js/app.js` `ensureSubHostRule`）**：`migrateState` 在两个返回分支调用，仅 `http(s)` 且非 localhost / 内网域名时生效（桌面端 `file://` 与移动端本地地址不添加）；`settings.subHostRule` 记录已处理的站点域名，同一站点只自动补一次，用户删除后刷新/重开不再加回；切换模板（`applyTemplate`）时该规则因目标 `DIRECT` 始终有效而保留；规则页显示名称「订阅站点直连」、标签「订阅」（`tone-teal`）、目标 `DIRECT` 配色胶囊。
-- **短链弹窗提示**：`showSubModal` 在短链模式下固定显示提示「导入失败（TLS / 握手错误）时：先关闭客户端代理 / VPN 再导入，或用浏览器打开链接下载配置后从本地导入。」，6 种界面语言同步翻译。
-- **验证**：回归测试新增 30.1（插入位置、重复/已覆盖不重复、非法 host 拒绝、无局域网规则时插最前、模板切换保留、导出 YAML 含 `- DOMAIN,<host>,DIRECT` 且在 `category-ads` / `MATCH` 之前、前端接线与六语翻译），共 **69 项**全部通过；Electron 冒烟以 `http://yml.708808.xyz` 模拟网页域名加载，自动在索引 2 插入规则（`名称=订阅站点直连`、`标签=订阅`、`目标=DIRECT`），删除后刷新 28 条规则且不再补回，控制台 0 报错。
+- **设计**：极简扁平风格，只保留必要元素（无高光/阴影/胡须/虎斑/星星等装饰）：
+  - 底：圆角正方形（外留白 48、圆角 228），蓝紫柔和渐变 `#6F9BFF → #A68BFF`，粉色由蝴蝶结/铃铛/鼻子点缀；
+  - 主体：白色一体剪影猫头 + 双耳（`#FFFFFF`），深紫圆眼 `#2E2457`（左上白色高光），粉色小鼻 `#FF8FB8`；
+  - 左耳：粉色蝴蝶结 `#FF8FB8` + 深粉结心 `#F2609E`（旋转 -18°）；
+  - 项圈铃铛：粉色圆牌 + 白色圆头描边 `Y`（代表 YML）。
+- **资源**：`www/icon.svg` 纯矢量（无内嵌位图）；`www/icon-maskable.svg` / `icon-maskable.png`（512×512 不透明 RGB 满版渐变，PWA maskable 指向它）；`build/icon.ico`（16/32/48 BMP + 256 PNG）；`build/icon.png`（1024 RGBA）；`www/icon.png`（256，与 ICO 256 条目字节一致）。
+- **接入**：`electron/main.js` 的 `winOpts.icon` 指向 `www/icon.png`；`package.json` 的 `build.win.icon = build/icon.ico`、`build.mac.icon = build/icon.png`；网页 favicon 引用 `icon.svg`。
+- **验证**：回归测试 31.1 更新为小猫图标断言（纯矢量无内嵌位图、配色/背景/剪影/Y 铃铛/蝴蝶结、ICO 四尺寸与 256 PNG 一致、PNG 尺寸与 RGBA、maskable 满版 512 RGB、manifest 图标项、窗口与打包配置），共 **70 项**全部通过。
 
 ## [1.1.1] — 2026-12-21
 

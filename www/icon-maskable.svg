@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6F9BFF"/>
+      <stop offset="1" stop-color="#A68BFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="translate(512 454) scale(1.03) translate(-512 -522)">
+    <!-- 猫头 + 耳朵一体剪影 -->
+    <path d="M512 812
+      C350 812 236 712 236 578
+      C236 520 246 478 264 448
+      C252 392 246 318 258 268
+      Q266 232 304 248
+      C352 272 404 314 444 352
+      Q512 330 580 352
+      C620 314 672 272 720 248
+      Q758 232 766 268
+      C778 318 772 392 760 448
+      C778 478 788 520 788 578
+      C788 712 674 812 512 812 Z" fill="#FFFFFF"/>
+    <!-- 眼睛 -->
+    <circle cx="414" cy="592" r="40" fill="#2E2457"/>
+    <circle cx="610" cy="592" r="40" fill="#2E2457"/>
+    <circle cx="400" cy="578" r="12" fill="#FFFFFF"/>
+    <circle cx="596" cy="578" r="12" fill="#FFFFFF"/>
+    <!-- 鼻子 -->
+    <path d="M496 648C503 641 521 641 528 648C534 655 530 664 522 669L517 673C514 676 510 676 507 673L502 669C494 664 490 655 496 648Z" fill="#FF8FB8"/>
+    <!-- 蝴蝶结（左耳） -->
+    <g transform="translate(296 330) rotate(-18) scale(0.84)">
+      <path d="M-8 0C-30-38-86-52-108-26C-122-8-108 18-80 22C-50 26-22 16-8 0Z" fill="#FF8FB8"/>
+      <path d="M8 0C30-38 86-52 108-26C122-8 108 18 80 22C50 26 22 16 8 0Z" fill="#FF8FB8"/>
+      <circle cx="0" cy="0" r="21" fill="#F2609E"/>
+    </g>
+  </g>
+  <!-- 项圈铃铛：Y 代表 YML -->
+  <circle cx="512" cy="810" r="58" fill="#FF8FB8"/>
+  <path d="M485 783L512 814L539 783M512 814V837" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
