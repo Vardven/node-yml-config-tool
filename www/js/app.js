@@ -133,44 +133,9 @@
     }
     // 旧版内置规则里 MATCH 之后的 NETWORK,UDP,REJECT 是永不生效的死规则：升级时清理
     if (s.rulesScheme === 'bettbox1') s.rules = Core.stripRetiredBuiltinRules(s.rules);
-    // 内置（默认）规则完全锁定：每次加载都按类型+值与出厂默认对齐；用户自加规则保留
-    var defs = Core.defaultRules(s.settings.template);
-    var canonIdx = {};
-    var defCount = {};
-    var defQueue = {};
-    defs.forEach(function (d, ix) {
-      var key = d.type + '|' + (d.payload || '');
-      if (canonIdx[key] === undefined) canonIdx[key] = ix;
-      defCount[key] = (defCount[key] || 0) + 1;
-      (defQueue[key] = defQueue[key] || []).push(ix);
-    });
-    var matchedCount = {};
-    var matchedDefs = {};
-    s.rules.forEach(function (r) {
-      var key = r.type + '|' + (r.payload || '');
-      if (canonIdx[key] !== undefined && (matchedCount[key] || 0) < (defCount[key] || 0)) {
-        var dix = defQueue[key][matchedCount[key] || 0];
-        var d = defs[dix];
-        r.target = d.target;
-        if (d.noResolve) r.noResolve = true; else delete r.noResolve;
-        r.builtin = true;
-        matchedCount[key] = (matchedCount[key] || 0) + 1;
-        matchedDefs[dix] = true;
-      } else {
-        r.builtin = false;
-      }
-    });
-    defs.forEach(function (d, ix) {
-      if (matchedDefs[ix]) return;
-      var pos = s.rules.length;
-      for (var i = 0; i < s.rules.length; i++) {
-        var k2 = s.rules[i].type + '|' + (s.rules[i].payload || '');
-        if (s.rules[i].builtin && canonIdx[k2] !== undefined && canonIdx[k2] > ix) { pos = i; break; }
-      }
-      var copy = {}; Object.keys(d).forEach(function (k) { copy[k] = d[k]; });
-      s.rules.splice(pos, 0, copy);
-      matchedDefs[ix] = true;
-    });
+    // 内置默认规则不再锁定：可自由修改目标/名称/标签、调整顺序或删除；
+    // 加载时不强制对齐、不补回被删除的默认规则，只给缺少 builtin 标记的旧数据补标。
+    s.rules = Core.markBuiltinRules(s.rules, s.settings.template);
     return s;
   }
   function save() {
@@ -1327,6 +1292,12 @@
     if (r.type === 'MATCH') return 'MATCH';
     return r.type + ',' + r.payload + (r.noResolve ? ' · no-resolve' : '');
   }
+  // 行内可编辑字段按内容估算 ch 宽度（中文按约 1.9 个字符宽），保持名称/标签紧凑又看得全
+  function ruleFieldWidth(text, min, max) {
+    var w = 0;
+    String(text || '').split('').forEach(function (c) { w += c.charCodeAt(0) > 0x2e7f ? 1.9 : 1; });
+    return Math.max(min, Math.min(max, Math.ceil(w + 2.5))) + 'ch';
+  }
   function renderRules() {
     var targets = Core.ruleTargets(state);
     var box = $('rule-list');
@@ -1340,27 +1311,18 @@
       var info = Core.ruleDisplayInfo(r);
       var afterMatch = seenMatch;
       if (r.type === 'MATCH') seenMatch = true;
-      var nameHtml, tagHtml, orderCtl;
-      if (r.builtin) {
-        nameHtml = '<strong class="rule-title">' + esc(info.name) + '</strong>';
-        tagHtml = '<span class="rule-tag-badge">' + esc(info.tag) + '</span><span class="badge rule-lock-badge">' + esc(t('默认')) + '</span>';
-        orderCtl = '<span class="rule-order-static" title="' + esc(t('默认规则顺序固定')) + '">' + (i + 1) + '</span>';
-      } else {
-        nameHtml = '<input class="rule-name rule-name-input" data-idx="' + i + '" value="' + esc(r.name || '') + '" placeholder="' + esc(info.name || t('规则名称（可选）')) + '" aria-label="' + esc(t('规则名称（可选）')) + '">';
-        tagHtml = '<input class="rule-tag rule-tag-input" data-idx="' + i + '" value="' + esc(r.tag || '') + '" placeholder="' + esc(info.tag) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">';
-        orderCtl = '<input class="rule-order-input" data-idx="' + i + '" type="number" inputmode="numeric" min="1" max="' + total + '" step="1" value="' + (i + 1) + '" aria-label="' + esc(t('顺序')) + '" title="' + esc(t('输入顺序号后按回车快速调整（1 在最前）')) + '">';
-      }
-      var targetCtl = r.builtin
-        ? '<span class="rule-target-pill" title="' + esc(t('目标策略组')) + '">' + esc(r.target) + '</span>'
-        : '<select class="rule-target-sel" data-idx="' + i + '" aria-label="' + esc(t('目标策略组')) + '">' + opts + '</select>';
-      var orderBtns = r.builtin ? '' :
-        '<span class="rule-order-btns">' +
-          '<button type="button" class="icon-btn xs" data-ract="up" data-idx="' + i + '" title="' + esc(t('上移')) + '" aria-label="' + esc(t('上移')) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-          '<button type="button" class="icon-btn xs" data-ract="down" data-idx="' + i + '" title="' + esc(t('下移')) + '" aria-label="' + esc(t('下移')) + '"' + (i === total - 1 ? ' disabled' : '') + '>↓</button>' +
-        '</span>';
-      var delBtn = r.builtin ? '' :
-        '<button type="button" class="icon-btn xs danger rule-del-btn" data-ract="del" data-idx="' + i + '" title="' + esc(t('删除')) + '" aria-label="' + esc(t('删除')) + '">✕</button>';
-      return '<div class="rule-item' + (r.builtin ? ' locked' : '') + (afterMatch ? ' after-match' : '') + '" data-rule-idx="' + i + '">' +
+      // 所有规则（含默认内置规则）都可自由调整：名称、应用标签、目标策略组、顺序与删除
+      var nameHtml = '<input class="rule-name rule-name-input" data-idx="' + i + '" value="' + esc(info.name) + '" style="width:' + ruleFieldWidth(info.name, 6, 30) + '" aria-label="' + esc(t('规则名称（可选）')) + '" maxlength="40">';
+      var tagHtml = '<input class="rule-tag rule-tag-input" data-idx="' + i + '" value="' + esc(info.tag) + '" style="width:' + ruleFieldWidth(info.tag, 5, 18) + '" aria-label="' + esc(t('应用标签')) + '" maxlength="24">' +
+        (r.builtin ? '<span class="badge rule-default-badge" title="' + esc(t('内置默认规则，可自由调整')) + '">' + esc(t('默认')) + '</span>' : '');
+      var targetCtl = '<select class="rule-target-sel" data-idx="' + i + '" aria-label="' + esc(t('目标策略组')) + '">' + opts + '</select>';
+      var orderCtl = '<input class="rule-order-input" data-idx="' + i + '" type="number" inputmode="numeric" min="1" max="' + total + '" step="1" value="' + (i + 1) + '" aria-label="' + esc(t('顺序')) + '" title="' + esc(t('输入顺序号后按回车快速调整（1 在最前）')) + '">';
+      var orderBtns = '<span class="rule-order-btns">' +
+        '<button type="button" class="icon-btn xs" data-ract="up" data-idx="' + i + '" title="' + esc(t('上移')) + '" aria-label="' + esc(t('上移')) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button type="button" class="icon-btn xs" data-ract="down" data-idx="' + i + '" title="' + esc(t('下移')) + '" aria-label="' + esc(t('下移')) + '"' + (i === total - 1 ? ' disabled' : '') + '>↓</button>' +
+      '</span>';
+      var delBtn = '<button type="button" class="icon-btn xs danger rule-del-btn" data-ract="del" data-idx="' + i + '" title="' + esc(t('删除')) + '" aria-label="' + esc(t('删除')) + '">✕</button>';
+      return '<div class="rule-item' + (r.builtin ? ' builtin-rule' : '') + (afterMatch ? ' after-match' : '') + '" data-rule-idx="' + i + '">' +
         '<div class="rule-info">' +
           '<div class="rule-head">' + nameHtml + tagHtml + '</div>' +
           '<code class="rule-text">' + esc(ruleText(r)) + '</code>' +
@@ -2794,10 +2756,10 @@
         state.rules[idx].target = el.value; save(); refreshPreviewOnly(); return;
       }
       if (el.closest && el.closest('.rule-name-input')) {
-        state.rules[idx].name = el.value.trim(); save(); return;
+        state.rules[idx].name = el.value.trim(); save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list')); return;
       }
       if (el.closest && el.closest('.rule-tag-input')) {
-        state.rules[idx].tag = el.value.trim(); save(); return;
+        state.rules[idx].tag = el.value.trim(); save(); renderRules(); refreshPreviewOnly(); applyI18n($('rule-list')); return;
       }
       if (el.closest && el.closest('.rule-order-input')) {
         var from = idx;

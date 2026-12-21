@@ -829,6 +829,26 @@
     if (matchIdx !== -1 && idx > matchIdx) idx = matchIdx;
     return idx;
   }
+  // 加载 / 迁移时只给缺少 builtin 标记的旧数据按出厂默认签名补标，不强行对齐目标/顺序，
+  // 也不补回用户删掉的默认规则（默认规则同样可自由调整，模板重建靠 builtin 判断）。
+  function markBuiltinRules(rules, template) {
+    var list = Array.isArray(rules) ? rules : [];
+    var defs = defaultRules(template);
+    var defCount = {};
+    defs.forEach(function (d) {
+      var k = d.type + '|' + (d.payload || '');
+      defCount[k] = (defCount[k] || 0) + 1;
+    });
+    var seen = {};
+    return list.filter(function (r) { return !!r; }).map(function (r) {
+      var k = r.type + '|' + (r.payload || '');
+      var canBeDef = !!(defCount[k] && (seen[k] || 0) < defCount[k]);
+      if (canBeDef) seen[k] = (seen[k] || 0) + 1;
+      if (typeof r.builtin === 'boolean') return r;
+      r.builtin = canBeDef;
+      return r;
+    });
+  }
   // 将规则从 from 位置移动到 to 位置（均为 0 基索引，最终位置）
   function moveRule(rules, from, to) {
     var list = Array.isArray(rules) ? rules : [];
@@ -1913,6 +1933,7 @@
     RULE_META: RULE_META,
     ruleDisplayInfo: ruleDisplayInfo,
     customRuleInsertIndex: customRuleInsertIndex,
+    markBuiltinRules: markBuiltinRules,
     moveRule: moveRule,
     ruleTargets: ruleTargets,
     RULE_PROVIDERS: RULE_PROVIDERS
