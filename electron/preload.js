@@ -1,5 +1,5 @@
 // 预加载脚本：向页面暴露主进程的原生能力
-// - nativeFetch：「解析订阅」拉订阅链接（绕过跨域限制）
+// - nativeFetch：「解析订阅」拉订阅链接（绕过跨域限制），返回 { text, userinfo }
 // - nativeProbeExit：桌面端通过本机 Clash/mihomo 内核实测节点出口国家
 // - nativeUpdate / onUpdateProgress / nativePlatform：软件内更新
 'use strict';

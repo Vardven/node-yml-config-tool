@@ -86,7 +86,8 @@ ipcMain.handle('fetch-text', async (event, url, headers) => {
       const h = Object.assign({}, baseHeaders);
       if (ua) h['User-Agent'] = ua;
       const res = await net.fetch(String(url), { headers: h });
-      if (res.ok) return await res.text();
+      // 订阅站的流量余量在响应头里；正文之外一并返回给页面，用于生成订阅链接时透传
+      if (res.ok) return { text: await res.text(), userinfo: res.headers.get('subscription-userinfo') || '' };
       lastErr = new Error('HTTP ' + res.status);
     } catch (e) {
       lastErr = e;
