@@ -1902,7 +1902,8 @@ test('32.3 三端：余量采集、链接参数、界面提示与多语言词条
   assert.ok(appSrc.indexOf('function subscriptionQuota') !== -1 && appSrc.indexOf('Core.mergeUserinfo(items)') !== -1, '应合并多源余量');
   assert.ok(appSrc.indexOf("'u=' + encodeURIComponent(s)") !== -1, '生成链接应带余量参数');
   assert.ok(appSrc.indexOf("'/api/sub?c=g'") !== -1 && appSrc.indexOf("(q ? '&' + q : '')") !== -1, '长链应拼余量参数');
-  assert.ok(appSrc.indexOf("'/api/sub' + (q ? '?' + q : '')") !== -1, '短链 POST 应拼余量参数');
+  assert.ok(appSrc.indexOf("if (q) params.push(q)") !== -1, '短链 POST 应拼余量快照参数');
+  assert.ok(appSrc.indexOf("params.push('f=' + encodeURIComponent(f))") !== -1, '短链 POST 应带加密余量来源');
   assert.ok(appSrc.indexOf('quick-sub-quota') !== -1 && html.indexOf('id="quick-sub-quota"') !== -1, '弹窗应有余量提示');
   assert.ok(appSrc.indexOf("typeof r === 'object'") !== -1, '桌面端应兼容返回对象');
   assert.ok(main.indexOf("userinfo: res.headers.get('subscription-userinfo')") !== -1, 'Electron 应回传订阅余量头');
@@ -1912,9 +1913,122 @@ test('32.3 三端：余量采集、链接参数、界面提示与多语言词条
   var dict = JSON.parse(q[1]);
   ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
     assert.ok(dict[lang]['到期 {0}'] && dict[lang]['余量：{0}'], lang + ' 缺少余量词条');
-    assert.ok(dict[lang]['订阅余量：{0}（生成链接时的快照，导入客户端后显示流量与到期时间；用量变化请重新检测订阅并重新生成）'], lang + ' 缺少弹窗提示词条');
-    assert.ok(dict[lang]['源订阅未提供余量信息（subscription-userinfo），客户端不会显示流量与到期时间；仅粘贴内容或本地文件导入时同样无法提供。'], lang + ' 缺少无余量提示词条');
+    assert.ok(dict[lang]['订阅余量：{0}（客户端更新订阅时实时读取源订阅用量，无需重新生成链接）'], lang + ' 缺少弹窗提示词条');
+    assert.ok(dict[lang]['暂未读到源订阅用量统计（subscription-userinfo）：客户端更新订阅时会自动重试；仅粘贴内容或本地文件导入时无法提供。'], lang + ' 缺少无余量提示词条');
   });
+});
+
+// ---------------------------------------------------------------------------
+// 33) 订阅用量动态读取：节点本地化 / 非 Clash 格式订阅后仍要能读到用量统计
+// ---------------------------------------------------------------------------
+test('33.1 Worker /api/sub-quota：只取余量头、UA 重试、内网拦截与同源校验', function () {
+  var root = path.join(__dirname, '..');
+  var workerUrl = require('url').pathToFileURL(path.join(root, 'worker', 'index.mjs')).href;
+  var script = [
+    'import worker from ' + JSON.stringify(workerUrl) + ';',
+    'const calls = [];',
+    'globalThis.fetch = async (u, o) => {',
+    '  const ua = (o && o.headers && o.headers["User-Agent"]) || "";',
+    '  calls.push(ua);',
+    '  if (ua === "Clash/1.18.0" || ua === "clash-verge/2.0") return new Response("body", { status: 200 });',
+    '  return new Response("body", { status: 200, headers: { "subscription-userinfo": "upload=1; download=2; total=100; expire=1798502400; reset_day=1" } });',
+    '};',
+    'const H = { "X-Requested-With": "node-yml-config-tool" };',
+    'const base = "https://site.test/api/sub-quota?url=";',
+    'let r = await worker.fetch(new Request(base + encodeURIComponent("https://sub.example.com/a")));',
+    'if (r.status !== 403) throw new Error("missing header should 403, got " + r.status);',
+    'r = await worker.fetch(new Request(base + encodeURIComponent("https://sub.example.com/a"), { headers: Object.assign({ Origin: "https://evil.test" }, H) }));',
+    'if (r.status !== 403) throw new Error("cross origin should 403, got " + r.status);',
+    'r = await worker.fetch(new Request(base + encodeURIComponent("https://sub.example.com/a"), { method: "POST", headers: H }));',
+    'if (r.status !== 405) throw new Error("POST should 405");',
+    'r = await worker.fetch(new Request(base + encodeURIComponent("http://127.0.0.1/sub"), { headers: H }));',
+    'if ((await r.json()).userinfo !== "") throw new Error("private host must be rejected");',
+    'calls.length = 0; r = await worker.fetch(new Request(base + encodeURIComponent("https://sub.example.com/a"), { headers: H }));',
+    'const j = await r.json();',
+    'if (j.userinfo !== "upload=1; download=2; total=100; expire=1798502400") throw new Error("wrong userinfo " + JSON.stringify(j));',
+    'if (calls.length < 3) throw new Error("should retry UAs until quota header appears: " + JSON.stringify(calls));',
+    'console.log("QUOTA_PROBE_OK");'
+  ].join('\n');
+  var out = cp.execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.ok(out.indexOf('QUOTA_PROBE_OK') !== -1, 'Worker 余量探测测试失败: ' + out);
+});
+test('33.2 短链动态余量：加密来源列表实时合并上游用量，失败回退快照', function () {
+  var root = path.join(__dirname, '..');
+  var workerUrl = require('url').pathToFileURL(path.join(root, 'worker', 'index.mjs')).href;
+  var script = [
+    'import worker, { SubStore } from ' + JSON.stringify(workerUrl) + ';',
+    'function b64url(bytes){let bin="";for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);return btoa(bin).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");}',
+    'async function gz(text){const cs=new CompressionStream("gzip");const w=cs.writable.getWriter();w.write(new TextEncoder().encode(text));w.close();return new Uint8Array(await new Response(cs.readable).arrayBuffer());}',
+    'class MemStorage{constructor(){this.m=new Map();}async put(k,v){this.m.set(k,v);}async get(k){return this.m.get(k);}async deleteAll(){this.m.clear();}}',
+    'function makeEnv(){const map=new Map();return {_map:map,SUB_DO:{idFromName:(n)=>n,get:(id)=>{if(!map.has(id)){const st=new MemStorage();const inst=new SubStore({storage:st},{});map.set(id,inst);inst._storage=st;}const inst=map.get(id);return {fetch:(req)=>inst.fetch(req)};}}}};',
+    'let upstreamAlive = true;',
+    'globalThis.fetch = async (u) => {',
+    '  const s = String(u);',
+    '  if (!upstreamAlive) throw new Error("upstream down");',
+    '  if (s.indexOf("sub1") !== -1) return new Response("", { status: 200, headers: { "subscription-userinfo": "upload=10; download=20; total=1000; expire=1798502400" } });',
+    '  return new Response("", { status: 200, headers: { "subscription-userinfo": "upload=1; download=2; total=2000; expire=1790000000" } });',
+    '};',
+    'const yaml = "proxies: []\\n";',
+    'const env = makeEnv();',
+    'const keyBytes = crypto.getRandomValues(new Uint8Array(32));',
+    'const kn = b64url(keyBytes);',
+    'const ck = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt"]);',
+    'const iv = crypto.getRandomValues(new Uint8Array(12));',
+    'const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, ck, await gz(yaml)));',
+    'const all = new Uint8Array(12 + ct.length); all.set(iv, 0); all.set(ct, 12);',
+    'const payload = "e" + b64url(all);',
+    'async function mkF(urls) {',
+    '  const fiv = crypto.getRandomValues(new Uint8Array(12));',
+    '  const fct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: fiv }, ck, await gz(JSON.stringify(urls))));',
+    '  const fa = new Uint8Array(12 + fct.length); fa.set(fiv, 0); fa.set(fct, 12);',
+    '  return "e" + b64url(fa);',
+    '}',
+    'const f = await mkF(["https://sub1.example.com/a", "https://sub2.example.com/b"]);',
+    'const u = encodeURIComponent("upload=999; total=1");',
+    'const pr = await worker.fetch(new Request("https://x.test/api/sub?u=" + u + "&f=" + encodeURIComponent(f), { method: "POST", body: payload }), env);',
+    'if (pr.status !== 201) throw new Error("create failed " + pr.status);',
+    'const pj = await pr.json();',
+    'const rec = JSON.parse(await env._map.get("sub:" + pj.id)._storage.get("record"));',
+    'if (rec.f !== f || rec.f.indexOf("sub1") !== -1) throw new Error("quota sources must be stored as ciphertext");',
+    'let r = await worker.fetch(new Request("https://x.test/s/" + pj.id + "?k=" + kn), env);',
+    'if (r.headers.get("subscription-userinfo") !== "upload=11; download=22; total=3000; expire=1790000000") throw new Error("dynamic merge failed: " + r.headers.get("subscription-userinfo"));',
+    'upstreamAlive = false;',
+    'r = await worker.fetch(new Request("https://x.test/s/" + pj.id + "?k=" + kn), env);',
+    'if (r.headers.get("subscription-userinfo") !== "upload=999; total=1") throw new Error("should fall back to snapshot: " + r.headers.get("subscription-userinfo"));',
+    'upstreamAlive = true;',
+    'const f2 = await mkF(["http://127.0.0.1/private", "https://sub1.example.com/a"]);',
+    'const pr2 = await worker.fetch(new Request("https://x.test/api/sub?f=" + encodeURIComponent(f2), { method: "POST", body: payload }), env);',
+    'const pj2 = await pr2.json();',
+    'r = await worker.fetch(new Request("https://x.test/s/" + pj2.id + "?k=" + kn), env);',
+    'if (r.headers.get("subscription-userinfo") !== "upload=10; download=20; total=1000; expire=1798502400") throw new Error("private source should be skipped: " + r.headers.get("subscription-userinfo"));',
+    'const bad = await worker.fetch(new Request("https://x.test/api/sub?f=not-encrypted", { method: "POST", body: payload }), env);',
+    'if (bad.status !== 400) throw new Error("invalid f should 400");',
+    'console.log("DYNAMIC_QUOTA_OK");'
+  ].join('\n');
+  var out = cp.execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.ok(out.indexOf('DYNAMIC_QUOTA_OK') !== -1, 'Worker 动态余量测试失败: ' + out);
+});
+test('33.3 页面接线：自动生成/刷新余量、加密来源列表、六语文案与文档', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var worker = fs.readFileSync(path.join(root, 'worker', 'index.mjs'), 'utf8');
+  var i18n = fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8');
+  var changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(appSrc.indexOf("'/api/sub-quota?url=' + encodeURIComponent(url)") !== -1, '网页版应轻量探测用量');
+  assert.ok(appSrc.indexOf('function refreshQuotas') !== -1 && appSrc.indexOf('refreshQuotas(null, true)') !== -1, '生成链接前应刷新用量');
+  assert.ok(appSrc.indexOf('setTimeout(function () { refreshQuotas(null, false); }, 1500)') !== -1, '页面加载后应后台刷新用量');
+  assert.ok(appSrc.indexOf('function encryptQuotaSources') !== -1, '应加密余量来源列表');
+  assert.ok(appSrc.indexOf('function quotaSourceUrls') !== -1, '应收集当前源订阅地址');
+  assert.ok(worker.indexOf("'/api/sub-quota'") !== -1 && worker.indexOf('async function dynamicQuota') !== -1, 'Worker 应有动态余量路由与合并');
+  assert.ok(worker.indexOf('mergeUserinfoTexts(results)') !== -1 && worker.indexOf('QUOTA_MAX_SOURCES = 6') !== -1, '动态余量应有来源上限与合并');
+  var q = /var QUICK_I18N = (\{.*\});/.exec(i18n);
+  assert.ok(q, 'QUICK_I18N 词典应存在');
+  var dict = JSON.parse(q[1]);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    assert.ok(dict[lang]['订阅余量：{0}（客户端更新订阅时实时读取源订阅用量，无需重新生成链接）'], lang + ' 缺少动态余量提示');
+    assert.ok(dict[lang]['暂未读到源订阅用量统计（subscription-userinfo）：客户端更新订阅时会自动重试；仅粘贴内容或本地文件导入时无法提供。'], lang + ' 缺少重试提示');
+  });
+  assert.ok(changelog.indexOf('订阅用量动态读取') !== -1, 'CHANGELOG 应记录该修复');
 });
 
 console.log('\n共 ' + (passed + failed) + ' 项，通过 ' + passed + '，失败 ' + failed);

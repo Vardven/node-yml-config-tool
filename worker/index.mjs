@@ -4,14 +4,19 @@
 // - POST /api/sub 保存加密后的配置（AES-GCM + gzip，客户端加密），返回短 ID；
 // - GET /s/<id>?k=<key> 用 Durable Object 中的密文 + 链接里的密钥还原 YAML（90 天有效）。
 // 服务器只保存密文；密钥只在请求 URL 中传递、不落盘。
-// 订阅响应可携带 subscription-userinfo（余量/到期），由页面从源订阅采集后
-// 通过 ?u= 传入（长链）或随 POST 存入记录（短链），此处只做严格校验后回写响应头。
+// 订阅响应可携带 subscription-userinfo（用量/到期）：
+// - GET /api/sub-quota?url= 与 /s/<id> 响应时实时读取源订阅的用量头（不下载正文）；
+//   短链的「余量来源 URL 列表」由客户端用链接密钥加密后随 POST 存入 DO，服务器静态只存密文；
+// - 页面生成链接时另可把当时的余量快照放在 ?u=，动态读取失败时回退到快照。
 
 const MAX_STORED_CHARS = 110000;
 const RECORD_MAX_CHARS = 125000;
 const TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const ID_RE = /^[A-Za-z0-9_-]{16,32}$/;
 const USERINFO_KEYS = ['upload', 'download', 'total', 'expire'];
+const QUOTA_MAX_SOURCES = 6;
+const QUOTA_TIMEOUT_MS = 6000;
+const QUOTA_UAS = ['Clash/1.18.0', 'clash-verge/2.0', 'v2rayN/6.0', ''];
 
 function b64urlToBytes(s) {
   const norm = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -44,7 +49,8 @@ async function decodePayload(payload) {
   throw new Error('unknown payload mode');
 }
 
-async function decryptToYaml(payload, keyText) {
+// 解密 + 解压：短链正文是 YAML，余量来源列表是 JSON 数组，两者格式相同（客户端加密）。
+async function decryptToText(payload, keyText) {
   if (!payload || payload.charAt(0) !== 'e') throw new Error('unsupported payload');
   const raw = b64urlToBytes(payload.slice(1));
   if (raw.length < 12 + 16 + 1) throw new Error('payload too short');
@@ -65,10 +71,11 @@ function json(data, status) {
 }
 
 // 只保留四个非负整数字段，防止把任意文本注入响应头（响应头拆分 / 伪字段）。
-function normalizeUserinfo(raw) {
+function parseUserinfoRaw(raw) {
   const text = String(raw == null ? '' : raw).trim();
-  if (!text || text.length > 512) return '';
+  if (!text || text.length > 512) return null;
   const out = {};
+  let saw = false;
   text.split(';').forEach((part) => {
     const m = /^\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(\d+(?:\.\d+)?)\s*$/.exec(part);
     if (!m) return;
@@ -77,8 +84,31 @@ function normalizeUserinfo(raw) {
     const n = Number(m[2]);
     if (!Number.isFinite(n) || n < 0) return;
     out[k] = Math.floor(n);
+    saw = true;
   });
-  return USERINFO_KEYS.filter((k) => typeof out[k] === 'number').map((k) => k + '=' + out[k]).join('; ');
+  return saw ? out : null;
+}
+function formatUserinfoRaw(obj) {
+  if (!obj) return '';
+  return USERINFO_KEYS.filter((k) => typeof obj[k] === 'number').map((k) => k + '=' + obj[k]).join('; ');
+}
+function normalizeUserinfo(raw) {
+  return formatUserinfoRaw(parseUserinfoRaw(raw));
+}
+// 多个源订阅：流量求和，到期时间取最早。
+function mergeUserinfoTexts(list) {
+  const out = {};
+  (list || []).forEach((text) => {
+    const o = parseUserinfoRaw(text);
+    if (!o) return;
+    USERINFO_KEYS.forEach((k) => {
+      if (typeof o[k] !== 'number') return;
+      if (k === 'expire') {
+        if (typeof out.expire !== 'number' || o.expire < out.expire) out.expire = o.expire;
+      } else out[k] = (out[k] || 0) + o[k];
+    });
+  });
+  return formatUserinfoRaw(Object.keys(out).length ? out : null);
 }
 
 function yamlHeaders(userinfo) {
@@ -115,6 +145,54 @@ function isPrivateHost(host) {
   return false;
 }
 
+// 只读取源订阅的 subscription-userinfo 响应头（不下载正文），供页面/短链动态刷新余量。
+// 部分订阅站按 UA 返回不同内容或只在特定 UA 带头，因此多个 UA 依次尝试直到拿到余量头。
+async function probeQuota(target) {
+  let parsed;
+  try { parsed = new URL(target); } catch (e) { return ''; }
+  if (!/^https?:$/.test(parsed.protocol) || isPrivateHost(parsed.hostname)) return '';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), QUOTA_TIMEOUT_MS);
+  try {
+    for (const ua of QUOTA_UAS) {
+      try {
+        const h = { Accept: '*/*' };
+        if (ua) h['User-Agent'] = ua;
+        const r = await fetch(parsed.toString(), { headers: h, redirect: 'follow', signal: ctrl.signal });
+        const u = normalizeUserinfo(r.headers.get('subscription-userinfo'));
+        try { if (r.body) await r.body.cancel(); } catch (e) { /* 不读正文 */ }
+        if (u) return u;
+      } catch (e) { /* 换下一个 UA 重试 */ }
+    }
+    return '';
+  } finally { clearTimeout(timer); }
+}
+
+// GET /api/sub-quota?url=<订阅链接>：网页版轻量读取单个源订阅的用量统计。
+async function handleSubQuota(request, url) {
+  const noStore = { 'Cache-Control': 'no-store' };
+  if (request.method !== 'GET') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET', ...noStore } });
+  if (request.headers.get('X-Requested-With') !== SUB_FETCH_HEADER) return new Response('Forbidden', { status: 403, headers: noStore });
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers: noStore });
+  return json({ userinfo: await probeQuota(url.searchParams.get('url') || '') }, 200);
+}
+
+// 短链响应时实时读取源订阅余量：来源列表是客户端用链接密钥加密后的密文，
+// 服务器静态仍只存密文，密钥只在 /s/<id>?k= 中出现；探测失败回退生成链接时的快照。
+async function dynamicQuota(rec, keyText) {
+  if (!rec || !rec.f || !keyText) return '';
+  let srcs;
+  try {
+    const arr = JSON.parse(await decryptToText(rec.f, keyText));
+    if (!Array.isArray(arr)) return '';
+    srcs = arr.filter((x) => typeof x === 'string' && x.length < 2048).slice(0, QUOTA_MAX_SOURCES);
+  } catch (e) { return ''; }
+  if (!srcs.length) return '';
+  const results = await Promise.all(srcs.map(probeQuota));
+  return mergeUserinfoTexts(results);
+}
+
 async function handleFetchSub(request, url) {
   const noStore = { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' };
   if (request.method !== 'GET') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET', ...noStore } });
@@ -134,12 +212,24 @@ async function handleFetchSub(request, url) {
     const attempts = [{ 'User-Agent': 'Clash/1.18.0', Accept: '*/*' }, { 'User-Agent': 'v2rayN/6.0', Accept: '*/*' }, { Accept: '*/*' }];
     for (const headers of attempts) {
       try {
-        upstream = await fetch(parsed.toString(), { headers, redirect: 'follow', signal: ctrl.signal });
-        if (upstream.ok) break;
-        lastErr = 'HTTP ' + upstream.status;
+        const r = await fetch(parsed.toString(), { headers, redirect: 'follow', signal: ctrl.signal });
+        if (!r.ok) {
+          lastErr = 'HTTP ' + r.status;
+          try { if (r.body) await r.body.cancel(); } catch (e) { /* 忽略 */ }
+          continue;
+        }
+        const hasQuota = !!normalizeUserinfo(r.headers.get('subscription-userinfo'));
+        if (!upstream) upstream = r;
+        else if (hasQuota && !normalizeUserinfo(upstream.headers.get('subscription-userinfo'))) {
+          // 保留带余量头的响应（不同 UA 返回的头可能不同）
+          try { if (upstream.body) await upstream.body.cancel(); } catch (e) { /* 忽略 */ }
+          upstream = r;
+        } else {
+          try { if (r.body) await r.body.cancel(); } catch (e) { /* 忽略 */ }
+        }
+        if (hasQuota) break;
       } catch (e) {
         lastErr = String((e && e.message) || e);
-        upstream = null;
       }
     }
     if (!upstream || !upstream.ok) return new Response('Upstream fetch failed: ' + lastErr, { status: 502, headers: noStore });
@@ -175,6 +265,15 @@ async function handleCreateShort(request, env, url) {
   const rec = { p: payload, t: Date.now() };
   const u = normalizeUserinfo(url.searchParams.get('u'));
   if (u) rec.u = u;
+  // f = 用链接密钥加密的「余量来源订阅 URL 列表」，仅密文落盘；
+  // 短链被客户端更新时 Worker 实时读取这些订阅的用量统计，避免快照过期。
+  const f = url.searchParams.get('f') || '';
+  if (f) {
+    if (f.length > 4096 || !/^e[A-Za-z0-9_-]+$/.test(f)) return json({ error: 'invalid quota payload' }, 400);
+    try { if (b64urlToBytes(f.slice(1)).length < 12 + 16 + 1) return json({ error: 'invalid quota payload' }, 400); }
+    catch (e) { return json({ error: 'invalid quota payload' }, 400); }
+    rec.f = f;
+  }
   try {
     const r = await doStub(env, id).fetch(new Request('https://do/record', { method: 'PUT', body: JSON.stringify(rec) }));
     if (!r.ok) return json({ error: 'storage failed' }, 502);
@@ -203,8 +302,11 @@ async function handleShort(request, env, url) {
     return new Response('Expired', { status: 410, headers: { 'Cache-Control': 'no-store' } });
   }
   try {
-    const yaml = await decryptToYaml(rec.p, url.searchParams.get('k'));
-    return new Response(request.method === 'HEAD' ? null : yaml, { status: 200, headers: yamlHeaders(rec.u) });
+    const yaml = await decryptToText(rec.p, url.searchParams.get('k'));
+    const live = await dynamicQuota(rec, url.searchParams.get('k'));
+    return new Response(request.method === 'HEAD' ? null : yaml, {
+      status: 200, headers: yamlHeaders(live || normalizeUserinfo(rec.u))
+    });
   } catch (e) {
     return new Response('Invalid link', { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
@@ -262,6 +364,7 @@ export default {
       }
     }
     if (url.pathname === '/api/fetch-sub') return await handleFetchSub(request, url);
+    if (url.pathname === '/api/sub-quota') return await handleSubQuota(request, url);
     if (url.pathname.indexOf('/s/') === 0) return await handleShort(request, env, url);
     return new Response('Not Found', { status: 404 });
   }

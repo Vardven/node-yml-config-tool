@@ -1469,6 +1469,44 @@
     var s = Core.formatUserinfo(subscriptionQuota());
     return s ? 'u=' + encodeURIComponent(s) : '';
   }
+  // 当前配置实际引用的源订阅地址（短链动态读取余量时使用，服务器只拿到加密后的列表）
+  function quotaSourceUrls() { return currentSourceUrls().slice(0, 6); }
+  // 网页版轻量探测单个订阅的用量统计：只取响应头，不下载订阅正文。
+  function probeSubQuota(url) {
+    if (!/^https?:$/i.test(location.protocol) || !location.origin || location.origin === 'null') return Promise.resolve('');
+    return fetch('/api/sub-quota?url=' + encodeURIComponent(url), {
+      headers: { 'X-Requested-With': 'node-yml-config-tool' }
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { return j && j.userinfo ? Core.normalizeUserinfo(j.userinfo) : ''; })
+      .catch(function () { return ''; });
+  }
+  function refreshQuotas(urls, force) {
+    var list = (urls || quotaSourceUrls()).slice(0, 6);
+    if (!list.length) return Promise.resolve([]);
+    var last = Number((state.settings && state.settings.subQuotaAt) || 0);
+    if (!force && Date.now() - last < 10 * 60 * 1000) return Promise.resolve([]);
+    return Promise.all(list.map(probeSubQuota)).then(function (res) {
+      res.forEach(function (v, i) { if (v) recordSubUserinfo(list[i], v); });
+      if (state.settings) { state.settings.subQuotaAt = Date.now(); save(); }
+      return res;
+    }, function () { return []; });
+  }
+  // 与短链正文用同一把密钥、独立 IV 加密「余量来源订阅 URL 列表」，服务器只存密文。
+  function encryptQuotaSources(cryptoObj, keyBytes, urls) {
+    if (!urls || !urls.length) return Promise.resolve('');
+    return gzipBytes(new TextEncoder().encode(JSON.stringify(urls))).then(function (gz) {
+      if (!gz) return '';
+      var iv = new Uint8Array(12); cryptoObj.getRandomValues(iv);
+      return cryptoObj.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt'])
+        .then(function (key) { return cryptoObj.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, gz); })
+        .then(function (ctBuf) {
+          var ct = new Uint8Array(ctBuf);
+          var all = new Uint8Array(12 + ct.length);
+          all.set(iv, 0); all.set(ct, 12);
+          return 'e' + b64urlFromBytes(all);
+        });
+    }).catch(function () { return ''; });
+  }
 
   // ================================================================== 订阅链接（短链优先）
   function b64urlFromBytes(bytes) {
@@ -1528,10 +1566,15 @@
             tooLarge.tooLarge = true;
             throw tooLarge;
           }
-          return fetch(location.origin + '/api/sub' + (q ? '?' + q : ''), {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-            body: payload
+          return encryptQuotaSources(cryptoObj, keyBytes, quotaSourceUrls()).then(function (f) {
+            var params = [];
+            if (q) params.push(q);
+            if (f) params.push('f=' + encodeURIComponent(f));
+            return fetch(location.origin + '/api/sub' + (params.length ? '?' + params.join('&') : ''), {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body: payload
+            });
           }).then(function (resp) {
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             return resp.json();
@@ -1557,10 +1600,10 @@
       quotaEl.hidden = false;
       if (qText) {
         quotaEl.className = 'msg ok';
-        quotaEl.textContent = t('订阅余量：{0}（生成链接时的快照，导入客户端后显示流量与到期时间；用量变化请重新检测订阅并重新生成）', qText);
+        quotaEl.textContent = t('订阅余量：{0}（客户端更新订阅时实时读取源订阅用量，无需重新生成链接）', qText);
       } else {
         quotaEl.className = 'msg';
-        quotaEl.textContent = t('源订阅未提供余量信息（subscription-userinfo），客户端不会显示流量与到期时间；仅粘贴内容或本地文件导入时同样无法提供。');
+        quotaEl.textContent = t('暂未读到源订阅用量统计（subscription-userinfo）：客户端更新订阅时会自动重试；仅粘贴内容或本地文件导入时无法提供。');
       }
     }
     var subMsg = $('quick-sub-msg');
@@ -1985,7 +2028,12 @@
       flushSourceDebounce();
       var y = Core.generateFullYaml(state);
       btn.disabled = true;
-      buildShortSubscriptionLink(y).then(function (res) {
+      // 生成前先读一次源订阅用量（最多等 4 秒，失败不阻塞；短链本身还会实时读取）
+      var ready = Promise.race([
+        refreshQuotas(null, true),
+        new Promise(function (r) { setTimeout(r, 4000); })
+      ]);
+      ready.then(function () { return buildShortSubscriptionLink(y); }).then(function (res) {
         showSubModal(res.url, res.mode);
       }, function (err) {
         if (err && err.tooLarge) {
@@ -3117,4 +3165,6 @@
     }
   }
   checkForUpdates(false);
+  // 后台读取各订阅源的用量统计（10 分钟内不重复，不阻塞界面；桌面端由本地拉取采集）
+  setTimeout(function () { refreshQuotas(null, false); }, 1500);
 })();
