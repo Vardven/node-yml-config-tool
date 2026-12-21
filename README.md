@@ -124,6 +124,7 @@
   - **下载配置**：下载 `clash-config.yaml` 导入 Clash Verge / mihomo。
   - **订阅拉取代理**：`GET /api/fetch-sub?url=…`（需带 `X-Requested-With: node-yml-config-tool`，仅同源页面）由 Worker 代拉订阅内容；纯静态托管（仅 `www/`）不可用该接口，订阅检测会回退浏览器直连（受 CORS 限制），建议使用 Cloudflare Workers 部署或桌面 / 安卓端。
   - **生成订阅链接**：优先调用 `POST /api/sub` 生成**短链接**（`/s/<随机ID>?k=<密钥>`，约 90 字符）：页面将 YAML 先 gzip 再 AES-GCM 加密，密文存入 Cloudflare Durable Object（90 天有效，到期自动清理），密钥只放在链接参数中；`GET /s/<id>?k=…` 在 `worker/index.mjs` 内解密并回传 YAML。短链接服务不可用（旧部署/纯静态托管/浏览器不支持）时自动回退为内嵌长链接 `/api/sub?c=…`（gzip + base64url 整个配置进 URL，服务器不保存数据，节点多时很长）。链接包含节点信息，请勿公开分享；节点变更后需重新生成。短链接依赖 Cloudflare Workers 部署（`wrangler.jsonc` 已配置 `main: worker/index.mjs`、Durable Object `SUB_DO` 绑定与 `new_sqlite_classes` 迁移，部署即自动创建，无需手动建资源）；若只把 `www/` 静态托管到 Pages/Vercel 等平台，请使用「下载配置」。
+    - **订阅站点直连规则**：网页版首次加载会自动在当前规则里补一条 `DOMAIN,<当前站点域名>,DIRECT`（名称「订阅站点直连」、应用标签「订阅」，排在局域网规则之后、广告拦截等规则之前；规则页可见，可编辑或删除，每个站点只自动处理一次，删除后不再自动加回；桌面端与移动端本地加载不添加）。Bettbox 开启 VPN 时会把订阅拉取请求交给本机内核 `mixed-port` 转发，当前配置节点失效或规则拦截会导致导入/更新短链订阅报 `HandshakeException: Connection terminated during handshake`；这条规则让客户端更新订阅时直连本站点。短链弹窗同时提示：遇到 TLS / 握手错误时先关闭客户端代理 / VPN 再导入，或用浏览器打开链接下载配置后从本地导入。
   - 模板、导入源顺序、节点顺序、当前页面、路由子页与主题均保存在本机 `localStorage`；网页 / 桌面 / 安卓数据格式完全一致。
   - **节点弹窗**：节点管理页「添加节点」打开弹窗，可粘贴多条分享链接、解析单条链接自动填表；第二个标签页「订阅内容 / 解析订阅」：粘贴订阅链接只检测有效性与节点数量，可一键导入全部节点；粘贴 Base64、YAML 或节点链接则列出候选节点供勾选导入。
 - **手动部署**：把 `www/` 目录发布到 Cloudflare Pages / Vercel / Netlify 等静态托管（页面可用，但 `/api/sub`、`/s/` 服务不可用，订阅链接会回退/失效）；完整功能请在 Cloudflare Workers 部署整个仓库。
@@ -207,7 +208,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ```
 
 - 运行环境：Node.js 20+；打包使用 `electron` 31 与 `electron-builder` 24（已锁定 `24.13.3` 以匹配 NSIS 补丁）。
-- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、数据目录升级兼容、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、订阅链接检测与我的模板、订阅检测按钮与源↔节点同步、粘贴源分组与国家检测、订阅拉取修复与多格式订阅导入（Worker 代理 / UA 重试 / 导入为本地节点）、订阅导入按订阅名自动建同名分组并复用已有分组、预览地区/直连分组本地 SVG 国旗（不依赖 emoji 字体）、桌面端经本机 mihomo 内核的节点出口实测（Cloudflare/WARP 节点真实国家定位、无内核提示与六语翻译）、分流规则页名称/应用标签/规则/顺序展示与自定义规则插到局域网后、默认规则解除锁定可自由调整并在重载后保留、规则卡片应用标签固定列对齐与等宽胶囊、CDN 节点无法实测时地点记为 CF、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）、移动端 PWA 清单/Capacitor 安全项/安全区触控/返回键弹窗等 **68 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
+- 回归测试覆盖 SNI、YAML 导入、名称校验、分享链接往返、存储保护、数据目录升级兼容、内网域名、DNS 方案、TUN 开关与局域网排除、策略组默认项、MATCH 死规则、订阅证书校验、更新包 SHA-256 校验、NSIS 逐文件明细、分流预览与拖动排序、Cloudflare 部署配置、模板裁剪、订阅 Worker 与订阅自定义名称、订阅链接检测与我的模板、订阅检测按钮与源↔节点同步、粘贴源分组与国家检测、订阅拉取修复与多格式订阅导入（Worker 代理 / UA 重试 / 导入为本地节点）、订阅导入按订阅名自动建同名分组并复用已有分组、预览地区/直连分组本地 SVG 国旗（不依赖 emoji 字体）、桌面端经本机 mihomo 内核的节点出口实测（Cloudflare/WARP 节点真实国家定位、无内核提示与六语翻译）、分流规则页名称/应用标签/规则/顺序展示与自定义规则插到局域网后、默认规则解除锁定可自由调整并在重载后保留、规则卡片应用标签固定列对齐与等宽胶囊、CDN 节点无法实测时地点记为 CF、统一界面结构（无重复模式、DOM 引用完整性、响应式/主题/安全区）、桌面端主进程（窗口记忆/单实例/菜单/导航安全）、移动端 PWA 清单/Capacitor 安全项/安全区触控/返回键弹窗、网页版自动补「订阅站点直连」规则（站点域名直连、已覆盖不重复、模板切换保留与导出顺序、删除后不再加回、短链导入提示六语翻译）等 **69 项用例**，并对生成 YAML 执行 `mihomo -t` 校验（复用本机已有 GeoIP 数据；无内核时自动跳过）；订阅测试覆盖内嵌长链与短链（加密存储、错误密钥、过期、尺寸限制）。
 - Windows 安装明细由 `build/installer-details.nsh`（`nsis.include`）提供；`npm install` 的 `postinstall` 会运行 `scripts/patch-nsis.js`，把 electron-builder 模板中的整目录 `CopyFiles /SILENT` 替换为逐文件复制函数 `YmlCopyExtractedTree`（幂等，仅作用于本机 `node_modules`，构建时生效）。
 
 ### 签名说明
@@ -247,7 +248,7 @@ npm run build:win   # 本地打 Windows 安装包（需 Electron 构建环境）
 ├── scripts/
 │   └── patch-nsis.js           # postinstall 补丁：把 NSIS 整目录复制替换为逐文件复制
 ├── tests/
-│   └── regression.test.js      # 回归测试（68 项，含界面 / 桌面 / 移动端校验）
+│   └── regression.test.js      # 回归测试（69 项，含界面 / 桌面 / 移动端校验）
 ├── docs/
 │   ├── release-notes-v1.0.0.md # 1.0.0 发布说明
 │   ├── release-notes-v1.1.0.md # 1.1.0 发布说明

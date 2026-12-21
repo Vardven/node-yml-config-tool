@@ -829,6 +829,39 @@
     if (matchIdx !== -1 && idx > matchIdx) idx = matchIdx;
     return idx;
   }
+  // 网页版订阅链接由当前站点域名提供：自动补一条「订阅站点直连」规则，
+  // 避免客户端在代理开启状态下更新订阅时，订阅域名走失效节点或被代理/拦截规则命中
+  // （Bettbox 在 VPN 开启时会把订阅拉取请求交给本机内核 mixed-port，典型报错为 TLS 握手失败）。
+  // 已有规则覆盖该域名时不重复添加；插在局域网规则之后、其它规则之前。
+  function insertSubHostRule(rules, host) {
+    var list = Array.isArray(rules) ? rules : [];
+    var h = String(host || '').trim().toLowerCase();
+    if (!list || h.length < 3 || h.length > 253 || h.indexOf('.') === -1 ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(h)) {
+      return { ok: false, added: false, index: -1 };
+    }
+    var covered = list.some(function (r) {
+      if (!r) return false;
+      var p = String(r.payload || '').trim().toLowerCase().replace(/^\./, '');
+      if (!p) return false;
+      if (r.type === 'DOMAIN') return p === h;
+      if (r.type === 'DOMAIN-SUFFIX') return h === p || h.slice(-(p.length + 1)) === '.' + p;
+      if (r.type === 'DOMAIN-KEYWORD') return h.indexOf(p) !== -1;
+      return false;
+    });
+    if (covered) return { ok: true, added: false, index: -1 };
+    var idx = 0;
+    while (idx < list.length && isLanRule(list[idx])) idx++;
+    if (idx === 0) {
+      for (var i = 0; i < list.length; i++) { if (isLanRule(list[i])) { idx = i + 1; break; } }
+    }
+    for (var j = 0; j < idx; j++) { if (list[j] && list[j].type === 'MATCH') { idx = j; break; } }
+    list.splice(idx, 0, {
+      type: 'DOMAIN', payload: h, target: 'DIRECT', builtin: false,
+      name: '订阅站点直连', tag: '订阅', auto: true
+    });
+    return { ok: true, added: true, index: idx };
+  }
   // 加载 / 迁移时只给缺少 builtin 标记的旧数据按出厂默认签名补标，不强行对齐目标/顺序，
   // 也不补回用户删掉的默认规则（默认规则同样可自由调整，模板重建靠 builtin 判断）。
   function markBuiltinRules(rules, template) {
@@ -1933,6 +1966,7 @@
     RULE_META: RULE_META,
     ruleDisplayInfo: ruleDisplayInfo,
     customRuleInsertIndex: customRuleInsertIndex,
+    insertSubHostRule: insertSubHostRule,
     markBuiltinRules: markBuiltinRules,
     moveRule: moveRule,
     ruleTargets: ruleTargets,

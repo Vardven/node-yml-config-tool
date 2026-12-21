@@ -4,6 +4,16 @@
 
 > **版本整合说明**：自 `1.0.0` 起，此前 `1.0.x` 的逐项迭代版本统一整合为 `1.0.0` 正式基线，旧版本号与历史发布不再单独维护；后续所有变更均通过分支 + Pull Request 审计后合并，并只在发布时打新标签。
 
+## [Unreleased] — 2026-12-21
+
+### 网页版自动补「订阅站点直连」规则，修复客户端开代理时订阅链接导入报 TLS 握手失败
+
+- **背景**：Bettbox 等客户端在 VPN 开启时会把订阅拉取请求交给本机内核 `mixed-port` 转发（`BettboxHttpOverrides.handleFindProxy`）；若当前配置的节点失效或规则命中拦截，导入/更新 `https://yml.708808.xyz/s/<id>?k=<key>` 短链会报 `HandshakeException: Connection terminated during handshake`。实测短链记录与 Worker 返回 YAML 均正常（`POST /api/sub` + `GET /s/<id>?k=` 200）。
+- **新增 `Core.insertSubHostRule(rules, host)`**：在开头连续的局域网规则（`private` / `private_ip`）之后、其它规则之前插入 `DOMAIN,<host>,DIRECT`（`name: 订阅站点直连`、`tag: 订阅`、`auto: true`、`builtin: false`）；域名规范化为小写并校验合法性（拒绝 localhost / IP / 非法字符）；已存在 `DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` 覆盖时返回 `added: false` 不重复添加。
+- **网页版自动接入（`www/js/app.js` `ensureSubHostRule`）**：`migrateState` 在两个返回分支调用，仅 `http(s)` 且非 localhost / 内网域名时生效（桌面端 `file://` 与移动端本地地址不添加）；`settings.subHostRule` 记录已处理的站点域名，同一站点只自动补一次，用户删除后刷新/重开不再加回；切换模板（`applyTemplate`）时该规则因目标 `DIRECT` 始终有效而保留；规则页显示名称「订阅站点直连」、标签「订阅」（`tone-teal`）、目标 `DIRECT` 配色胶囊。
+- **短链弹窗提示**：`showSubModal` 在短链模式下固定显示提示「导入失败（TLS / 握手错误）时：先关闭客户端代理 / VPN 再导入，或用浏览器打开链接下载配置后从本地导入。」，6 种界面语言同步翻译。
+- **验证**：回归测试新增 30.1（插入位置、重复/已覆盖不重复、非法 host 拒绝、无局域网规则时插最前、模板切换保留、导出 YAML 含 `- DOMAIN,<host>,DIRECT` 且在 `category-ads` / `MATCH` 之前、前端接线与六语翻译），共 **69 项**全部通过；Electron 冒烟以 `http://yml.708808.xyz` 模拟网页域名加载，自动在索引 2 插入规则（`名称=订阅站点直连`、`标签=订阅`、`目标=DIRECT`），删除后刷新 28 条规则且不再补回，控制台 0 报错。
+
 ## [1.1.1] — 2026-12-21
 
 ### 规则卡片应用标签列对齐

@@ -57,6 +57,18 @@
     if (res.issue) { loadIssue = res.issue; return res.state; }
     return migrateState(res.state);
   }
+  // 网页版：自动补一条当前站点域名的 DNS 直连规则（每个站点只自动处理一次，用户删除后不再加回），
+  // 防止手机上开着代理（尤其 Bettbox 把订阅拉取交给本机内核）更新订阅时被拦截或走失效节点。
+  function ensureSubHostRule(s) {
+    if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return;
+    var host = String(location.hostname || '').toLowerCase();
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '[::1]' ||
+      /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /\.local$/.test(host) || !s.settings) return;
+    if (s.settings.subHostRule === host) return;
+    s.settings.subHostRule = host;
+    Core.insertSubHostRule(s.rules, host);
+  }
   function migrateState(s) {
     var hadTemplate = !!(s.settings && s.settings.template);
     var freshEmpty = !s.settings || (Object.keys(s.settings).length === 0 && !(s.nodes || []).length && !(s.groups || []).length && !(s.subscriptions || []).length);
@@ -93,7 +105,7 @@
       qs.push({ id: Core.uid(), kind: 'paste', content: '', collapsed: false });
       s.settings.quickSources = qs;
     }
-    if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(s.settings.template); s.rulesScheme = 'bettbox1'; return s; }
+    if (!Array.isArray(s.rules)) { s.rules = Core.defaultRules(s.settings.template); s.rulesScheme = 'bettbox1'; ensureSubHostRule(s); return s; }
     // 方案迁移（一次性）：v1.0.28 起分组与默认规则改为 Bettbox 托管模式方案。
     // 旧方案的内置规则整体退役（按旧出厂签名识别），用户自加规则保留，
     // 其目标若指向已改名的旧策略组，按映射改到 Bettbox 的对应组；
@@ -136,6 +148,7 @@
     // 内置默认规则不再锁定：可自由修改目标/名称/标签、调整顺序或删除；
     // 加载时不强制对齐、不补回被删除的默认规则，只给缺少 builtin 标记的旧数据补标。
     s.rules = Core.markBuiltinRules(s.rules, s.settings.template);
+    ensureSubHostRule(s);
     return s;
   }
   function save() {
@@ -1311,7 +1324,7 @@
     '局域网': 'green', '国内直连': 'green', '广告': 'amber', '兜底': 'amber', 'AI': 'violet',
     '视频': 'red', '通讯': 'blue', '社交': 'blue', '游戏': 'teal', '开发': 'slate', '金融': 'amber',
     '境外': 'blue', '全局': 'red', 'Google': 'blue', '微软': 'blue', '苹果': 'slate', '短视频': 'red',
-    '域名': 'teal', 'IP': 'teal', '逻辑': 'slate', '自定义': 'slate'
+    '域名': 'teal', 'IP': 'teal', '逻辑': 'slate', '自定义': 'slate', '订阅': 'teal'
   };
   function ruleTone(map, name) {
     var s = String(name || '');
@@ -1479,7 +1492,14 @@
         ? t('短链接已生成：配置加密后暂存在 Cloudflare 存储（90 天内有效），密钥放在链接参数中；服务器不保存明文。')
         : t('内嵌长链接已生成：配置压缩在链接中，服务器不保存数据；当前站点未启用短链接存储。');
     }
-    msg($('quick-sub-msg'), mode !== 'short' && url.length > 8000 ? t('节点较多，订阅链接较长；如客户端无法拉取请改用下载配置') : '', !(mode !== 'short' && url.length > 8000));
+    var subMsg = $('quick-sub-msg');
+    if (subMsg) {
+      var longWarn = mode !== 'short' && url.length > 8000;
+      subMsg.textContent = mode === 'short'
+        ? t('导入失败（TLS / 握手错误）时：先关闭客户端代理 / VPN 再导入，或用浏览器打开链接下载配置后从本地导入。')
+        : (longWarn ? t('节点较多，订阅链接较长；如客户端无法拉取请改用下载配置') : '');
+      subMsg.className = 'msg ' + (longWarn ? 'err' : 'ok');
+    }
     openModal('quick-sub-modal');
     msg($('action-msg'), t('订阅链接已生成'), true);
   }

@@ -1572,6 +1572,95 @@ test('29.1 应用标签统一在固定列内并等宽，名称超长省略不挤
 });
 
 // ---------------------------------------------------------------------------
+// 30) 订阅站点直连规则：网页版自动补当前域名直连，避免客户端开代理更新订阅时 TLS 握手失败
+// ---------------------------------------------------------------------------
+test('30.1 站点域名直连规则插在局域网后、已覆盖不重复、模板切换保留并进入导出', function () {
+  var rules = Core.defaultRules('full');
+  var r1 = Core.insertSubHostRule(rules, 'Yml.708808.xyz');
+  assert.strictEqual(r1.ok, true);
+  assert.strictEqual(r1.added, true);
+  assert.strictEqual(r1.index, 2, '应插在 private / private_ip 之后、其它规则之前');
+  assert.strictEqual(rules[2].type, 'DOMAIN');
+  assert.strictEqual(rules[2].payload, 'yml.708808.xyz', '域名应规范化为小写');
+  assert.strictEqual(rules[2].target, 'DIRECT');
+  assert.strictEqual(rules[2].name, '订阅站点直连');
+  assert.strictEqual(rules[2].tag, '订阅');
+  assert.strictEqual(rules[2].auto, true);
+  assert.strictEqual(rules[2].builtin, false);
+  // 重复调用、已存在 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD 覆盖时不重复插入
+  var n = rules.length;
+  assert.strictEqual(Core.insertSubHostRule(rules, 'yml.708808.xyz').added, false);
+  assert.strictEqual(rules.length, n);
+  ['DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD'].forEach(function (ty) {
+    var payload = ty === 'DOMAIN' ? 'yml.708808.xyz' : (ty === 'DOMAIN-SUFFIX' ? '708808.xyz' : '708808');
+    var list = [{ type: ty, payload: payload, target: 'DIRECT' }, { type: 'MATCH', payload: '', target: '默认代理' }];
+    assert.strictEqual(Core.insertSubHostRule(list, 'yml.708808.xyz').added, false, ty + ' 已覆盖时不应重复');
+    assert.strictEqual(list.length, 2);
+  });
+  // 非法 / 本地地址不插入
+  ['', 'localhost', '127.0.0.1', 'bad host', 'http://yml.708808.xyz'].forEach(function (h) {
+    var list = Core.defaultRules('lite');
+    var before = list.length;
+    assert.strictEqual(Core.insertSubHostRule(list, h).ok, false, '非法 host 应拒绝：' + h);
+    assert.strictEqual(list.length, before);
+  });
+  // 无局域网规则时插到最前，且不越过 MATCH
+  var onlyMatch = [{ type: 'MATCH', payload: '', target: '默认代理' }];
+  var r2 = Core.insertSubHostRule(onlyMatch, 'a.example.com');
+  assert.strictEqual(r2.index, 0);
+  assert.strictEqual(onlyMatch[0].type, 'DOMAIN');
+  assert.strictEqual(onlyMatch[1].type, 'MATCH');
+  // 切换模板保留该规则（目标 DIRECT 始终有效）
+  var st = Core.emptyState();
+  st.rules = Core.defaultRules('full');
+  Core.insertSubHostRule(st.rules, 'yml.708808.xyz');
+  var tplRes = Core.applyTemplate(st, 'lite');
+  assert.strictEqual(tplRes.ok, true);
+  var kept = st.rules.filter(function (r) { return r && r.type === 'DOMAIN' && r.payload === 'yml.708808.xyz'; });
+  assert.strictEqual(kept.length, 1, '切换模板应保留订阅站点直连规则');
+  assert.strictEqual(kept[0].target, 'DIRECT');
+  // 导出 YAML：规则在 category-ads 之前、MATCH 之前，目标 DIRECT 有效
+  var stExport = Core.emptyState();
+  stExport.rules = Core.defaultRules('full');
+  Core.insertSubHostRule(stExport.rules, 'yml.708808.xyz');
+  var y = Core.generateFullYaml(stExport);
+  var idxHost = y.indexOf('- DOMAIN,yml.708808.xyz,DIRECT');
+  assert.ok(idxHost !== -1, '导出 YAML 应包含站点直连规则');
+  assert.ok(y.indexOf('# 订阅站点直连') !== -1, '导出 YAML 应带规则名称注释');
+  assert.ok(idxHost < y.indexOf('- RULE-SET,category-ads'), '站点直连规则应排在广告拦截之前');
+  assert.ok(idxHost < y.indexOf('- MATCH,'), '站点直连规则应排在 MATCH 之前');
+  // 前端接线：migrateState 自动补规则（仅网页部署域名）、配色与短链提示
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var mStart = appSrc.indexOf('function ensureSubHostRule(s)');
+  var mEnd = appSrc.indexOf('function migrateState(s)', mStart);
+  var ensure = appSrc.slice(mStart, mEnd);
+  assert.ok(mStart !== -1 && /Core\.insertSubHostRule\(s\.rules, host\)/.test(ensure), 'ensureSubHostRule 应调用 Core.insertSubHostRule');
+  assert.ok(/s\.settings\.subHostRule === host/.test(ensure) && /s\.settings\.subHostRule = host/.test(ensure), '同一站点只自动处理一次，删除后不再加回');
+  assert.ok(/location\.hostname/.test(ensure) && /localhost/.test(ensure), '应读取站点域名并排除本地调试地址');
+  var migStart = appSrc.indexOf('function migrateState(s)');
+  var migEnd = appSrc.indexOf('function save()', migStart);
+  var migrate = appSrc.slice(migStart, migEnd);
+  assert.ok(/s\.rulesScheme = 'bettbox1'; ensureSubHostRule\(s\); return s;/.test(migrate), '空规则分支应补站点规则');
+  assert.ok(/Core\.markBuiltinRules\(s\.rules, s\.settings\.template\);\s*ensureSubHostRule\(s\);/.test(migrate), '常规迁移结束应补站点规则');
+  assert.ok(/'订阅': 'teal'/.test(appSrc), '应用标签配色应包含订阅');
+  var showStart = appSrc.indexOf('function showSubModal(url, mode)');
+  var showEnd = appSrc.indexOf('// ================================================================== 更新', showStart);
+  var show = appSrc.slice(showStart, showEnd);
+  assert.ok(show.indexOf("t('导入失败（TLS / 握手错误）时：先关闭客户端代理 / VPN 再导入，或用浏览器打开链接下载配置后从本地导入。')") !== -1, '短链弹窗应提示开代理导入失败时的处理方式');
+  // 六种语言翻译
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  var tipKey = '导入失败（TLS / 握手错误）时：先关闭客户端代理 / VPN 再导入，或用浏览器打开链接下载配置后从本地导入。';
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    assert.notStrictEqual(ctx.window.t(tipKey), tipKey, lang + ' 缺少短链导入提示翻译');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
