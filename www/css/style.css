@@ -413,7 +413,29 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
 .source-body input, .source-body textarea { background: var(--surface); }
 .src-hint { font-size: 12px; color: var(--text-3); min-height: 0; }
 .src-hint.err { color: var(--danger); }
+.src-hint.ok { color: var(--success); }
 .source-card.collapsed .src-hint { display: none; }
+.src-check-btn { font-size: 11.5px !important; padding: 3px 9px !important; margin-right: 4px; flex: none; border-radius: 7px !important; }
+
+/* 节点管理：订阅节点只读区与本地节点来源标记 */
+.sub-nodes { border: 1px solid var(--border); border-radius: 13px; background: var(--surface-2); padding: 11px 12px; margin-bottom: 12px; }
+.sub-nodes-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.sub-nodes-head h4 { margin: 0; font-size: 13.5px; }
+.sub-nodes > .hint { margin: 0 0 8px; }
+.sub-card { border: 1px solid var(--border); border-radius: 11px; background: var(--surface); padding: 8px 10px; }
+.sub-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sub-card-name { font-size: 12.5px; font-weight: 700; min-width: 0; word-break: break-all; }
+.sub-card-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+.sub-card-actions .btn.sm { padding: 3px 9px; font-size: 11.5px; border-radius: 7px; }
+.sub-card-url { margin-top: 3px; font-size: 11.5px; color: var(--text-3); word-break: break-all; font-family: var(--mono); }
+.sub-card .src-hint { margin: 5px 0 0; word-break: break-word; }
+.sub-node-list { max-height: 210px; overflow: auto; margin-top: 7px; padding-top: 6px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 4px; }
+.sub-node-row { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
+.sub-node-row .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.node-origin { font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; flex: none; white-space: nowrap; }
+.pnode-del { opacity: .45; width: 24px !important; height: 24px !important; font-size: 12px; flex: none; }
+.pnode-row:hover .pnode-del, .pnode-del:focus-visible { opacity: 1; }
+.pnode-del:hover { color: var(--danger); background: var(--danger-soft); }
 .add-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-top: 10px; }
 .add-row .btn { border-style: dashed; border-color: var(--border-strong); padding: 9px 10px; }
 .status-line { min-height: 20px; margin-top: 6px; }

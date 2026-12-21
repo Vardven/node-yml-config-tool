@@ -977,6 +977,51 @@ test('18.2 订阅链接只检测有效性与节点数，导入复用检测结果
 });
 
 // ---------------------------------------------------------------------------
+// 19) 订阅检测按钮、订阅节点可见性与源↔节点同步
+// ---------------------------------------------------------------------------
+test('19.1 订阅检测：生成页订阅源有检测按钮，节点管理可查看订阅状态与节点清单', function () {
+  var root = path.join(__dirname, '..');
+  var html = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  var css = fs.readFileSync(path.join(root, 'www', 'css', 'style.css'), 'utf8');
+  assert.ok(html.indexOf('id="sub-nodes-section"') !== -1 && html.indexOf('id="sub-node-list"') !== -1, '节点管理应有订阅节点区域');
+  assert.ok(appSrc.indexOf("data-sact=\"check\"") !== -1, '订阅源卡片应渲染「检测」按钮');
+  assert.ok(appSrc.indexOf('function checkSubscriptionSource') !== -1, '应有订阅检测逻辑');
+  assert.ok(appSrc.indexOf('function renderSubNodesSection') !== -1 && appSrc.indexOf('data-subcheck') !== -1 && appSrc.indexOf('data-subtoggle') !== -1, '节点管理订阅区应支持检测与查看节点');
+  assert.ok(appSrc.indexOf('subNodesCache') !== -1 && appSrc.indexOf('src.check = { url: url, ok:') !== -1, '检测结果与订阅地址绑定');
+  assert.ok(appSrc.indexOf('renderSubNodesSection()') !== -1 && appSrc.indexOf('subCheckByName') !== -1, '节点管理与预览应展示检测结果');
+  assert.ok(css.indexOf('.sub-nodes') !== -1 && css.indexOf('.sub-card') !== -1 && css.indexOf('.src-check-btn') !== -1, '应有订阅节点/检测按钮样式');
+  var vm = require('vm');
+  var ctx = { window: {}, localStorage: { getItem: function () { return null; }, setItem: function () {} }, document: { documentElement: {} }, NodeFilter: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', 'i18n.js'), 'utf8'), ctx);
+  ['zh-TW', 'en', 'ru', 'fa', 'ja', 'ko'].forEach(function (lang) {
+    ctx.window.i18nSetLang(lang);
+    ['检测', '订阅节点', '未检测', '查看节点', '订阅无效', '有效 · {0} 节点'].forEach(function (k) {
+      assert.notStrictEqual(ctx.window.t(k), k, lang + ' 缺少翻译：' + k);
+    });
+  });
+});
+test('19.2 源与节点同步：预览删除节点、编辑保留来源、删除订阅源同步清理导入节点', function () {
+  var root = path.join(__dirname, '..');
+  var appSrc = fs.readFileSync(path.join(root, 'www', 'js', 'app.js'), 'utf8');
+  // 预览节点行提供删除按钮，删除写回 state.nodes 并触发 renderAll（节点管理同步）
+  assert.ok(appSrc.indexOf('data-pdel=') !== -1 && appSrc.indexOf("$('preview-node-list').addEventListener('click'") !== -1, '预览节点应支持行内删除');
+  // 编辑节点时保留快速粘贴源 / 订阅导入来源标记
+  assert.ok(appSrc.indexOf("if (state.nodes[idx].quickSourceId) node.quickSourceId = state.nodes[idx].quickSourceId;") !== -1, '编辑节点应保留粘贴源归属');
+  assert.ok(appSrc.indexOf("if (state.nodes[idx].originSubUrl) node.originSubUrl = state.nodes[idx].originSubUrl;") !== -1, '编辑节点应保留订阅导入归属');
+  // 从订阅链接导入的节点记录来源地址；删除订阅源时一并删除这些本地节点并清理缓存
+  assert.ok(appSrc.indexOf('extra.originSubUrl = pending.url') !== -1, '订阅导入节点应记录 originSubUrl');
+  assert.ok(appSrc.indexOf('state.nodes = state.nodes.filter(function (n) { return n.originSubUrl !== url; });') !== -1, '删除订阅源应同步删除该订阅导入的本地节点');
+  assert.ok(appSrc.indexOf('delete subNodesCache[url]') !== -1, '删除订阅源应清理订阅节点缓存');
+  assert.ok(appSrc.indexOf("if (src.check && src.check.url !== url) src.check = null;") !== -1, '订阅链接变化应清除旧检测结果');
+  // 粘贴源徽章按实际存活节点数统计（删除单个节点后同步）
+  assert.ok(appSrc.indexOf('var live = state.nodes.filter(function (n) { return n.quickSourceId === src.id; }).length;') !== -1, '粘贴源节点数应按实际节点实时统计');
+  // 节点管理本地节点行显示来源标记
+  assert.ok(appSrc.indexOf('node-origin') !== -1 && appSrc.indexOf("t('粘贴源')") !== -1 && appSrc.indexOf("t('订阅导入')") !== -1, '节点行应显示来源标记');
+});
+
+// ---------------------------------------------------------------------------
 // 综合：生成的配置能用本机 mihomo -t 校验
 // ---------------------------------------------------------------------------
 function buildState() {
