@@ -411,6 +411,17 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: .
 .src-actions { margin-left: auto; display: flex; align-items: center; gap: 1px; flex: none; }
 .source-body { padding: 0 11px 11px; display: flex; flex-direction: column; gap: 7px; }
 .source-body input, .source-body textarea { background: var(--surface); }
+/* 粘贴源快捷设置：目标分组 + 检测国家 */
+.src-config { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.src-config-field { display: flex; align-items: center; gap: 6px; flex: 1 1 190px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.src-config-field span { flex: none; white-space: nowrap; }
+.src-config-field select { flex: 1 1 auto; min-width: 0; padding: 5px 8px; font-size: 12.5px; border-radius: 8px; background: var(--surface); }
+.src-detect-btn { padding: 5px 10px !important; font-size: 12px !important; border-radius: 8px !important; flex: none; }
+.src-newgroup-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.src-newgroup-row[hidden] { display: none; }
+.src-newgroup { flex: 1 1 140px; min-width: 0; padding: 6px 9px !important; font-size: 12.5px !important; border-radius: 8px !important; }
+.src-newgroup-row .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+.source-card.collapsed .src-config, .source-card.collapsed .src-newgroup-row { display: none; }
 .src-hint { font-size: 12px; color: var(--text-3); min-height: 0; }
 .src-hint.err { color: var(--danger); }
 .src-hint.ok { color: var(--success); }
