@@ -6,6 +6,18 @@
 
 ## [Unreleased] — 2026-12-21
 
+### 桌面 / 网页应用图标统一为测试运行时的原子图案（替换蓝底 Y 占位图标）
+
+- **问题**：正式版 Windows 安装包使用 `build/icon.png`（蓝底白色 Y 占位图）；开发/测试运行时 Electron 任务栏显示的是原子轨道图标（黑圆底 + 浅蓝轨道，即测试时电脑弹出的图标），两者不一致。
+- **修复**：
+  - 新增 `build/icon.ico`（16/32/48/256 四尺寸，256 为 PNG 压缩条目），`package.json` 显式指定 `build.win.icon = build/icon.ico`、`build.mac.icon = build/icon.png`；
+  - `build/icon.png` 更新为同图案 1024×1024（RGBA，供 macOS / Linux 打包）；
+  - `www/icon.png`（256×256，与 ICO 内 256 图标字节一致）用作 BrowserWindow 图标，`electron/main.js` 的 `winOpts` 增加 `icon: path.join(__dirname, '..', 'www', 'icon.png')`，开发模式与非 Windows 平台任务栏图标也保持一致；
+  - `www/icon.svg` 改为内嵌该 PNG 的自包含 SVG（不再含 `>Y<` 占位图），网页 favicon 与 PWA 清单图标同步更新。
+- **验证**：回归测试新增 31.1（ICO 目录与四尺寸、256 条目 PNG 与 `www/icon.png` 字节一致、PNG 256/1024 尺寸与 RGBA、`icon.svg` 内嵌同源且无 Y 占位、`winOpts` 图标路径、`package.json` win/mac 图标配置、favicon 引用），共 **70 项**全部通过。
+- **说明**：此前测试时任务栏显示的原子图标是 Electron 开发运行时的默认图标；本次将其图案作为正式图标统一到安装包、窗口与网页，旧版 Windows 任务栏若缓存旧图标，覆盖安装后取消固定再重新固定（或重启资源管理器）即可刷新。
+
+
 ### 网页版自动补「订阅站点直连」规则，修复客户端开代理时订阅链接导入报 TLS 握手失败
 
 - **背景**：Bettbox 等客户端在 VPN 开启时会把订阅拉取请求交给本机内核 `mixed-port` 转发（`BettboxHttpOverrides.handleFindProxy`）；若当前配置的节点失效或规则命中拦截，导入/更新 `https://yml.708808.xyz/s/<id>?k=<key>` 短链会报 `HandshakeException: Connection terminated during handshake`。实测短链记录与 Worker 返回 YAML 均正常（`POST /api/sub` + `GET /s/<id>?k=` 200）。

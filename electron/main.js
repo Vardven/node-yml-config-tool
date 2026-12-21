@@ -319,6 +319,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#eef3fa',
     title: 'Clash YML 配置工具',
+    icon: path.join(__dirname, '..', 'www', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
