@@ -6,6 +6,14 @@
 
 ## [Unreleased] — 2026-12-21
 
+### CDN / WARP 节点国家检测：桌面端通过本机内核实测真实出口
+
+- **原因**：国家检测原先只解析节点服务器域名并查询该 IP 的归属地。以 `saas.sin.fan` 这类 Cloudflare 前置节点为例，域名解析到的是 Cloudflare 任意播入口（如 `172.64.229.66`，IP 库归属美国），而节点真实出口在 Cloudflare WARP（如 `104.28.157.39`，日本千叶），仅凭 DNS 无法得知；旧逻辑遇到 Cloudflare IP 直接计为「CDN 前置无法确定」。
+- **桌面端出口实测**：新增 `electron/exit-probe.js`，自动查找本机 Clash / mihomo 兼容内核（Clash Verge 的 `verge-mihomo.exe`、Mihomo Party、PATH 中的 `mihomo` 等，也可用环境变量 `MIHOMO_BIN` 指定），为待测节点生成临时最小配置（随机本地端口、`bind-address: 127.0.0.1`、`allow-lan: false`）启动内核，经该节点请求 `ip-api.com`（失败时用 HTTPS `ipwho.is` 兜底）获得真实出口 IP 与国家代码，测完立即结束内核并清理临时目录。
+- **接线**：主进程新增 `probe-exit` IPC（协议白名单与字段校验，用核心生成节点 YAML/节点名），preload 暴露 `nativeProbeExit`；前端国家检测统一走 `locateTargets`：DNS + IP 归属地成功直接采用，遇到 CDN 前置或查询失败且桌面端提供 `nativeProbeExit` 时逐节点实测出口；网页版与移动端无法建立代理协议连接，保持原 DNS 定位逻辑（CDN 节点提示无法确定或手动填写）。找不到内核时提示可用 `MIHOMO_BIN` 指定路径。
+- 6 种界面语言补充「出口实测失败：{0}」「未知错误」与无内核提示文案；README 补充检测原理、桌面内核要求与隐私说明。
+- 测试：新增 25.1（模块/最小配置/仅本机监听）、25.2（本地假 SOCKS5 出口 + 真实 mihomo 内核集成，返回 `104.28.157.39` / `JP` / `Narita`）、25.3（主进程 IPC / preload / 前端 / 六语翻译接线），回归测试共 **62 项**全部通过；Electron 冒烟验证 Cloudflare 入口节点由「未知」实测为「日本」且提示 `检测完成：1 个已定位，0 个 CDN 前置无法确定，0 个失败`，模拟无内核时给出明确提示，控制台 0 报错。
+
 ### 预览地区分组国旗在桌面端与网页版正常显示
 
 - **问题**：预览分组卡片此前用国旗 emoji 表示地区 / 直连分组，Windows 桌面端与电脑浏览器缺少彩色旗帜字体，只能退化成 `CN`、`HK`、`JP`、`US` 等字母（手机端正常显示旗帜）。

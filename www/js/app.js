@@ -2026,7 +2026,7 @@
         toast(errTxt, false);
       });
     }
-    // 粘贴源：为缺少国家的节点自动定位（按服务器 IP/域名查询，Cloudflare 前置标为无法确定）
+    // 粘贴源：为缺少国家的节点自动定位（先按服务器 IP/域名查询，桌面端无法确定时通过内核实测真实出口）
     function detectSourceCountries(srcId) {
       var src = findSource(srcId);
       if (!src || src.kind !== 'paste') return;
@@ -2040,24 +2040,17 @@
       delete src.detectMsg;
       renderSources();
       applyI18n($('sources'));
-      var byServer = {};
-      targets.forEach(function (n) { (byServer[n.server] = byServer[n.server] || []).push(n); });
-      var okN = 0, cdnN = 0, failN = 0;
-      var chain = Promise.resolve();
-      Object.keys(byServer).forEach(function (server) {
-        chain = chain.then(function () {
-          return lookupServerCountry(server).then(function (r) {
-            byServer[server].forEach(function (n) {
-              if (r.status === 'ok') { n.location = r.name; n.name = Core.buildNodeName(n); okN++; }
-              else if (r.status === 'cdn') cdnN++;
-              else failN++;
-            });
-          });
+      locateTargets(targets, function (n) { return n; }).then(function (loc) {
+        var okN = 0, cdnN = 0, failN = 0;
+        targets.forEach(function (n, i) {
+          var r = loc.results[i];
+          if (r.status === 'ok') { n.location = r.name; n.name = Core.buildNodeName(n); okN++; }
+          else if (r.status === 'cdn') cdnN++;
+          else failN++;
         });
-      });
-      chain.then(function () {
         src.detecting = false;
         var m = t('检测完成：{0} 个已定位，{1} 个 CDN 前置无法确定，{2} 个失败', okN, cdnN, failN);
+        if (loc.probeErr && (cdnN || failN)) m += '；' + probeExitErrorText(loc.probeErr);
         src.detectMsg = m;
         src.detectOk = okN > 0;
         if (!loadIssue) save();
@@ -2499,6 +2492,70 @@
       $('sub-candidates').querySelectorAll('input[type="checkbox"][data-ci]').forEach(function (b) { if (b.checked) n++; });
       el.textContent = t('共 {0} 个节点，已选 {1} 个', subCandidates.length, n);
     }
+    // 桌面端（Electron）通过本机 Clash/mihomo 内核实测节点真实出口：
+    // 对 Cloudflare 前置（WARP / 中转）节点，域名解析只能拿到 Anycast 入口 IP，必须实际走一遍节点
+    function probeExitViaCore(node) {
+      if (!window.nativeProbeExit) return Promise.resolve({ status: 'unavailable' });
+      var payload = {
+        groupName: node.groupName || Core.ALL_GROUP, location: node.location || '',
+        type: node.type, server: node.server, port: node.port, details: node.details || {}
+      };
+      return window.nativeProbeExit(payload).then(function (r) {
+        if (r && r.ok && r.countryCode) {
+          var nm = Core.countryNameByCode(r.countryCode) || r.country || r.countryCode;
+          return { status: 'ok', name: nm };
+        }
+        return { status: 'fail', code: (r && r.code) || '', error: (r && r.error) || '' };
+      }).catch(function (e) {
+        return { status: 'fail', code: '', error: (e && e.message) || String(e) };
+      });
+    }
+    function probeExitErrorText(pr) {
+      if (pr && pr.code === 'NO_CORE') return t('未找到本机 Clash / mihomo 内核，无法实测 CDN 节点出口（可用环境变量 MIHOMO_BIN 指定内核路径）');
+      return t('出口实测失败：{0}', (pr && pr.error) || t('未知错误'));
+    }
+    // 统一的国家定位：先按服务器地址 DNS + IP 归属地查询（快，适合直连节点）；
+    // 定位不了（CDN 前置 / 查询失败）且桌面端提供 nativeProbeExit 时，逐个节点经内核实际访问出口查询接口。
+    function locateTargets(targets, nodeOf) {
+      var out = targets.map(function () { return { status: 'fail', name: '' }; });
+      var byServer = {};
+      targets.forEach(function (tg, i) { (byServer[tg.server] = byServer[tg.server] || []).push(i); });
+      var info = { probeTried: 0, probeErr: null };
+      var chain = Promise.resolve();
+      Object.keys(byServer).forEach(function (server) {
+        chain = chain.then(function () {
+          return lookupServerCountry(server).then(function (r) {
+            var idxs = byServer[server];
+            if (r.status === 'ok') {
+              idxs.forEach(function (i) { out[i] = { status: 'ok', name: r.name }; });
+              return;
+            }
+            if (!window.nativeProbeExit) {
+              idxs.forEach(function (i) { out[i] = { status: r.status, name: '' }; });
+              return;
+            }
+            var seq = Promise.resolve();
+            idxs.forEach(function (i) {
+              seq = seq.then(function () {
+                info.probeTried++;
+                return probeExitViaCore(nodeOf(targets[i])).then(function (pr) {
+                  if (pr.status === 'ok') { out[i] = { status: 'ok', name: pr.name }; return; }
+                  out[i] = { status: r.status, name: '' };
+                  if (pr.status !== 'unavailable' && pr.error && !info.probeErr) info.probeErr = pr;
+                  else if (pr.status !== 'unavailable' && pr.code && !info.probeErr) info.probeErr = pr;
+                });
+              });
+            });
+            return seq;
+          });
+        });
+      });
+      return chain.then(function () {
+        var counts = { ok: 0, cdn: 0, fail: 0 };
+        out.forEach(function (o) { counts[o.status] = (counts[o.status] || 0) + 1; });
+        return { results: out, counts: counts, probeTried: info.probeTried, probeErr: info.probeErr };
+      });
+    }
     function lookupServerCountry(server) {
       function geo(ip) {
         if (Core.isCloudflareIp(ip)) return Promise.resolve({ status: 'cdn' });
@@ -2529,27 +2586,23 @@
       var targets = subCandidates.filter(function (c) { return !c.location; });
       if (!targets.length) { msg($('sub-msg'), t('没有需要检测的节点（都已有国家）'), true); return; }
       btn.disabled = true; btn.textContent = t('检测中…');
-      var byServer = {};
-      targets.forEach(function (c) { (byServer[c.server] = byServer[c.server] || []).push(c); });
-      var okN = 0, cdnN = 0, failN = 0;
-      var chain = Promise.resolve();
-      Object.keys(byServer).forEach(function (server) {
-        chain = chain.then(function () {
-          return lookupServerCountry(server).then(function (r) {
-            byServer[server].forEach(function (c) {
-              if (r.status === 'ok') { c.location = r.name; c.detectNote = ''; }
-              else if (r.status === 'cdn') c.detectNote = t('CDN 前置，出口国家不确定');
-              else c.detectNote = t('检测失败');
-            });
-            if (r.status === 'ok') okN += byServer[server].length;
-            else if (r.status === 'cdn') cdnN += byServer[server].length;
-            else failN += byServer[server].length;
-          });
+      locateTargets(targets, function (c) {
+        return { groupName: c.groupName || Core.ALL_GROUP, location: c.location || '', type: c.type, server: c.server, port: c.port, details: c.details || {} };
+      }).then(function (loc) {
+        var okN = 0, cdnN = 0, failN = 0;
+        targets.forEach(function (c, i) {
+          var r = loc.results[i];
+          if (r.status === 'ok') { c.location = r.name; c.detectNote = ''; okN++; }
+          else if (r.status === 'cdn') { c.detectNote = t('CDN 前置，出口国家不确定'); cdnN++; }
+          else { c.detectNote = t('检测失败'); failN++; }
         });
-      });
-      chain.then(function () {
         renderSubCandidates(); applyI18n($('sub-candidates'));
-        msg($('sub-msg'), t('检测完成：{0} 个已定位，{1} 个 CDN 前置无法确定，{2} 个失败', okN, cdnN, failN), okN > 0);
+        var m = t('检测完成：{0} 个已定位，{1} 个 CDN 前置无法确定，{2} 个失败', okN, cdnN, failN);
+        if (loc.probeErr && (cdnN || failN)) m += '；' + probeExitErrorText(loc.probeErr);
+        msg($('sub-msg'), m, okN > 0);
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = t('一键检测国家');
+        msg($('sub-msg'), t('检测失败：{0}', (e && e.message) || e), false);
       });
     }
     $('parse-sub-btn').addEventListener('click', function () {
