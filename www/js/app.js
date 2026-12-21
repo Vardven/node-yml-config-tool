@@ -9,7 +9,7 @@
   var TEMPLATES_KEY = 'node-yml-config-tool-templates-v1';
   var UI_KEY = 'node-yml-config-tool-ui-v2';
   var THEME_KEY = 'clash-yml-theme';
-  var APP_VERSION = '1.1.1';
+  var APP_VERSION = '1.1.2';
 
   var loadIssue = null;
   var state = load();
